@@ -56,7 +56,7 @@ class Evidence(BaseModel):
     id: str = Field(max_length=120)
     claim: str = Field(max_length=2000)
     value: str = Field(max_length=4000)
-    status: str = Field("", max_length=80)
+    status: Optional[str] = Field("", max_length=80)
 
 
 class ProductContext(BaseModel):
@@ -347,12 +347,17 @@ def edit_draft(site_slug: str, draft_id: str, body: DraftEdit, authorization: st
     if draft is None:
         raise AgentError(404, "DRAFT_NOT_FOUND", "The draft was not found.")
     supplied = body.fields.model_dump(exclude_none=True)
+    clear_application = supplied.get("application") == ""
+    if clear_application:
+        supplied.pop("application")
     changes = agent_extract.sanitize(supplied)
     if any(key not in changes for key in supplied):
         raise AgentError(422, "INVALID_FIELD", "Check the quantity, unit and destination.")
     if "quantity" in supplied and "unit" not in supplied:
         changes["unit"] = draft["fields"]["unit"]
     merged = {**draft["fields"], **changes}
+    if clear_application:
+        merged.pop("application", None)
     if _status(draft) != "open":
         raise AgentError(409, "DRAFT_NOT_EDITABLE", "This draft can no longer be edited.")
     if agent_store.edit_draft(draft_id, session["id"], body.revision, merged) != "ok":
