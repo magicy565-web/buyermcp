@@ -5,7 +5,7 @@
 <div style="max-width:40rem">
   <h1>{{ row.part_name }}</h1>
   <dl class="kv">
-    <dt>Quantity 数量</dt><dd>{{ row.quantity.normalize() }} {{ row.quantity_unit }}</dd>
+    <dt>Quantity 数量</dt><dd>{{ row.quantity|num }} {{ row.quantity_unit }}</dd>
     <dt>Deliver to 交付地</dt><dd>{{ row.delivery_city or '—' }}</dd>
     {% if row.notes_original %}<dt>Use 用途</dt><dd>{{ row.notes_original }}</dd>{% endif %}
     {% if row.item_notes %}<dt>Please confirm 请确认</dt><dd>{{ row.item_notes }}</dd>{% endif %}

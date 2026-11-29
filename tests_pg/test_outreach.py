@@ -84,7 +84,7 @@ def test_full_flow_approve_send_quote_release(harness):
     view = client.get(f"{BASE}/cases/{case['id']}", headers=headers).json()["case"]
     assert view["status"] == "quote_received"
     quote = view["quotes"][0]
-    assert (quote["currency"], quote["unit_price"], quote["moq"], quote["lead_time_days"], quote["trade_term"]) == ("USD", "18.5", 100, 25, "FOB")
+    assert (quote["currency"], quote["unit_price"], quote["moq"], quote["lead_time_days"], quote["trade_term"]) == ("USD", "18.50", 100, 25, "FOB")
     assert quote["payment_terms"] == "30% deposit" and quote["is_expired"] is False
 
     result = client.get("/cron/tick", headers=CRON).json()

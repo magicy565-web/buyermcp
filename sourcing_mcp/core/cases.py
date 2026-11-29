@@ -6,6 +6,7 @@ A draft costs nothing; a project/RFQ exists only after the buyer confirms.
 import hashlib
 import re
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from typing import Optional
 
 from psycopg.types.json import Jsonb
@@ -22,6 +23,14 @@ BUYER_STATUSES = ("created", "under_review", "sent", "quote_received", "no_match
 
 def now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _money(value: Optional[Decimal]) -> str:
+    """At least two decimals, never scientific notation: 18.5 -> "18.50", 0.125 -> "0.125"."""
+    if value is None:
+        return "0.00"
+    normalized = value.normalize()
+    return format(normalized.quantize(Decimal("0.01")) if normalized.as_tuple().exponent > -2 else normalized, "f")
 
 
 def iso(value: Optional[datetime]) -> Optional[str]:
@@ -294,7 +303,7 @@ def case_view(cur, project_id) -> dict:
                       "deadline": iso(d["link_expires_at"]) or ""} for d in dispatches],
         "quotes": sorted([{
             "id": str(q["id"]), "supplier_name": q["supplier_name"], "currency": q["currency"],
-            "unit_price": format(q["unit_price"].normalize(), "f") if q["unit_price"] is not None else "0",
+            "unit_price": _money(q["unit_price"]),
             "moq": int(q["moq"]) if q["moq"] is not None else 0, "lead_time_days": q["lead_time_days"] or 0,
             "trade_term": q["incoterm"] or "OTHER", "valid_until": iso(q["valid_until"]),
             "is_expired": q["status"] == "expired" or q["valid_until"] < now(),

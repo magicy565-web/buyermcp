@@ -45,9 +45,24 @@ class MemoryTransport:
         return "memory-" + message_id
 
 
+class FileTransport:
+    """Local acceptance only: appends each message as a JSON line instead of sending it."""
+    def __init__(self, path: str):
+        self.path = path
+
+    def send(self, *, message_id: str, to: str, reply_to: str, subject: str, text: str) -> str:
+        import json
+        with open(self.path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"id": message_id, "to": to, "reply_to": reply_to, "subject": subject, "text": text}) + "\n")
+        return "file-" + message_id
+
+
 def default_transport() -> Optional[Transport]:
     key = settings.env("RESEND_API_KEY")
-    return ResendTransport(key) if key else None
+    if key:
+        return ResendTransport(key)
+    capture = settings.env("EMAIL_CAPTURE_FILE")
+    return FileTransport(capture) if capture and not settings.production() else None
 
 
 # ---------------------------------------------------------------- email content

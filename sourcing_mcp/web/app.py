@@ -8,6 +8,7 @@ HTTP surface of the product core:
 """
 import hmac
 import json
+from decimal import Decimal
 from pathlib import Path
 from typing import Optional
 
@@ -20,6 +21,8 @@ from ..core import cases, db, notify, outreach, portal, security, settings
 from ..core.events import AgentError
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
+# Plain decimal text: Decimal.normalize() alone renders 200 as "2E+2".
+TEMPLATES.env.filters["num"] = lambda value: "—" if value is None else format(Decimal(value).normalize(), "f")
 
 
 class ProductContext(BaseModel):

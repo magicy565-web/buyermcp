@@ -11,7 +11,7 @@
       <td>{{ s.name }}{% if s.is_fixture %} <span class="tag">fixture</span>{% endif %}{% if s.status != 'active' %} <span class="tag">{{ s.status }}</span>{% endif %}</td>
       <td class="muted">{{ s.public_id or '—' }}</td>
       <td>{{ s.categories|join(', ') or '—' }}</td>
-      <td>{{ (s.moq_min.normalize() ~ ' ' ~ (s.moq_unit or '')) if s.moq_min is not none else '—' }}</td>
+      <td>{{ ((s.moq_min|num) ~ ' ' ~ (s.moq_unit or '')) if s.moq_min is not none else '—' }}</td>
       <td>L{{ s.level or 0 }}</td>
       <td>{{ s.contacts }}</td>
       <td>

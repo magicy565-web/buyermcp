@@ -64,7 +64,7 @@
 <h2>Quotes ({{ quotes|length }})</h2>
 {% if quotes %}<table><thead><tr><th>Supplier</th><th>Version</th><th>Price</th><th>MOQ</th><th>Lead time</th><th>Term</th><th>Valid until</th><th>Tax</th><th>Quoted by</th><th></th></tr></thead>
 <tbody>{% for q in quotes %}<tr>
-  <td>{{ q.supplier }}</td><td>v{{ q.version }} <span class="tag">{{ q.status }}</span></td><td>{{ q.currency }} {{ q.unit_price.normalize() }}</td><td>{{ q.moq.normalize() if q.moq is not none else '—' }}</td>
+  <td>{{ q.supplier }}</td><td>v{{ q.version }} <span class="tag">{{ q.status }}</span></td><td>{{ q.currency }} {{ q.unit_price|num }}</td><td>{{ q.moq|num }}</td>
   <td>{{ q.lead_time_days }} days</td><td>{{ q.incoterm }}</td><td>{{ q.valid_until.strftime('%Y-%m-%d') }}</td>
   <td>{{ ('incl. %s%%' % (q.tax_rate * 100)|round(2)) if q.tax_included else 'excl.' }}</td><td>{{ q.quoted_by_name }}</td>
   <td>{% if q.released_at %}<span class="muted">Released</span>{% elif q.status == 'submitted' %}
