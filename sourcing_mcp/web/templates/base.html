@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="{{ lang | default('en') }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>{% block title %}Sourcing desk{% endblock %}</title>
+<style>
+  :root { --ink: #1e2926; --paper: #f4f2ec; --rule: #c9c4b8; --muted: #55615c; --spot: #8a5a1f; --spot-ink: #fff; --bad: #9b2c1f; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header.bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding: .75rem 1.25rem; background: var(--ink); color: var(--paper); }
+  header.bar a { color: var(--paper); }
+  header.bar nav { display: flex; gap: 1.25rem; align-items: center; }
+  main { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1.25rem 4rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 1rem; } h2 { font-size: 1.15rem; margin: 2rem 0 .75rem; padding-top: .75rem; border-top: 2px solid var(--ink); }
+  table { width: 100%; border-collapse: collapse; font-size: .95rem; } th, td { text-align: left; padding: .55rem .5rem; border-bottom: 1px solid var(--rule); vertical-align: top; }
+  th { font-weight: 600; color: var(--muted); font-size: .85rem; }
+  .muted { color: var(--muted); } .bad { color: var(--bad); font-weight: 600; } .tag { display: inline-block; padding: 0 .4rem; border: 1px solid var(--rule); font-size: .8rem; }
+  label { display: block; font-weight: 600; font-size: .9rem; margin: .9rem 0 .3rem; }
+  input[type=text], input[type=email], input[type=password], input[type=number], input[type=date], select, textarea { width: 100%; padding: .6rem .7rem; border: 1px solid var(--ink); background: #fff; color: var(--ink); font: inherit; }
+  textarea { min-height: 10rem; } .inline { display: flex; gap: .6rem; align-items: center; font-weight: 400; }
+  .inline input { width: auto; }
+  button, .button { display: inline-flex; align-items: center; min-height: 44px; padding: .55rem 1.1rem; border: 1px solid var(--ink); background: var(--ink); color: var(--paper); font: 600 .95rem system-ui, sans-serif; cursor: pointer; text-decoration: none; }
+  button.secondary { background: transparent; color: var(--ink); } button.danger { background: var(--bad); border-color: var(--bad); }
+  .grid { display: grid; gap: 1.5rem; grid-template-columns: minmax(0, 1fr); } @media (min-width: 900px) { .grid { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); } }
+  .panel { background: #fff; border: 1px solid var(--rule); padding: 1rem 1.1rem; }
+  .error { border-left: 4px solid var(--bad); padding: .6rem .9rem; background: #fff; margin: 1rem 0; }
+  .note { border-left: 4px solid var(--spot); padding: .6rem .9rem; background: #fff; margin: 1rem 0; }
+  dl.kv { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: .35rem 1rem; margin: 0; } dl.kv dt { color: var(--muted); } dl.kv dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: .85rem/1.5 ui-monospace, monospace; background: #fff; border: 1px solid var(--rule); padding: .75rem; }
+  :focus-visible { outline: 3px solid var(--spot); outline-offset: 2px; }
+</style>
+</head>
+<body>
+{% block header %}{% endblock %}
+<main id="main">{% block main %}{% endblock %}</main>
+</body>
+</html>
