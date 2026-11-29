@@ -16,6 +16,7 @@
 | `DEEPSEEK_API_KEY` | 可选，服务端 DeepSeek 凭据 |
 | `DEEPSEEK_BASE_URL` | 默认 `https://api.deepseek.com` |
 | `DEEPSEEK_MODEL` | 默认 `deepseek-flash` |
+| `BUYERMCP_MODEL_PROXY` | 可选，仅模型调用使用的显式可信 HTTP(S) / SOCKS 代理；默认直连 |
 
 启动既有应用：
 
@@ -65,7 +66,7 @@ python -m uvicorn sourcing_mcp.web.app:create_app --factory --host 127.0.0.1 --p
 | `mode=rules`, `fallback_reason=unconfigured` | 没有完整可用的模型配置 |
 | `mode=rules`, `fallback_reason=unavailable` | 已配置，但本次网络、服务或输出校验未完成 |
 
-任何模式下都要由买家核对草稿。JSON 响应拒绝额外字段、重复键、非有限数、错误类型、超过六位有效小数的数量、空地址、非法单位和截断输出。响应限制 64 KiB / 1024 输出 tokens；连接、读取与接收总时长有上限，不使用环境代理、不跟随重定向、不跨 provider 重试。原始错误体和密钥不返回浏览器。
+任何模式下都要由买家核对草稿。JSON 响应拒绝额外字段、重复键、非有限数、错误类型、超过六位有效小数的数量、空地址、非法单位和截断输出。响应限制 64 KiB / 1024 输出 tokens；连接、读取与接收总时长有上限，不跟随重定向、不跨 provider 重试。默认直连，不隐式读取系统代理；需要组织批准的网络出口时，可在服务端显式配置 `BUYERMCP_MODEL_PROXY`。代理 URL 或认证信息不会进入公开状态，非法配置安全回退，不自动更换出口。TLS 使用系统信任库，始终校验证书和主机名。此配置仅作用于模型请求，不改变商家 RPC 的直接 HTTPS 规则。原始错误体和密钥不返回浏览器。
 
 当前接口默认值参考 [DeepSeek 官方接口](https://api-docs.deepseek.com/)、[JSON 模式](https://api-docs.deepseek.com/guides/json_mode/) 和 [Chat Completion](https://api-docs.deepseek.com/api/create-chat-completion/)。独立 mock 测试可证明解析和回退行为；只有来自官方 API 的实际成功响应才能证明凭据与服务可用。
 

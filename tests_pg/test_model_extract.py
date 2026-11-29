@@ -1,5 +1,6 @@
 """Model refinement is server-side, bounded and never an authorization source."""
 import json
+import ssl
 
 import httpx
 import pytest
@@ -27,7 +28,10 @@ def mock_provider(monkeypatch, response=None, *, error=None, status=200, headers
         return httpx.Response(status, json=response, headers=headers)
 
     def client(**kwargs):
-        clients.append(kwargs)
+        clients.append(dict(kwargs))
+        # Record the explicit routing option, but never let the test create an
+        # actual proxy transport instead of the deterministic provider fixture.
+        kwargs.pop("proxy", None)
         return _HTTPX_CLIENT(transport=httpx.MockTransport(send), **kwargs)
 
     monkeypatch.setattr(httpx, "Client", client)
@@ -237,3 +241,102 @@ def test_valid_model_subset_preserves_database_precision(monkeypatch, content, e
 @pytest.mark.parametrize("quantity", ["-200", "- 200", "−200", "− 200", "-1,234", "−1.5"])
 def test_negative_rule_quantity_does_not_become_positive(quantity):
     assert extract.rule_extract(quantity + " m, ship to Shanghai") == {"destination": "Shanghai"}
+
+
+@pytest.mark.parametrize("proxy", [
+    "http://proxy.example.test:8080", "https://proxy.example.test:8443/",
+    "socks5://127.0.0.1:1080", "socks5h://proxy.example.test:1080",
+    "http://operator:private-proxy-password@proxy.example.test:8080",
+    "socks5h://operator:encoded%40password@[::1]:1080",
+])
+def test_explicit_model_proxy_reaches_client_without_public_disclosure(monkeypatch, proxy):
+    enable_deepseek(monkeypatch)
+    monkeypatch.setenv("BUYERMCP_MODEL_PROXY", proxy)
+    calls, clients = mock_provider(monkeypatch, completion('{"quantity":200,"unit":"m"}'))
+    fields, status = extract.extract_with_status("Two hundred meters", "Wool", {})
+    assert fields == {"quantity": 200, "unit": "m"} and status["mode"] == "model"
+    assert len(calls) == len(clients) == 1
+    assert clients[0]["proxy"] == proxy and clients[0]["trust_env"] is False
+    assert calls[0].url.host == "api.deepseek.com"
+    assert "proxy-authorization" not in calls[0].headers
+    exposed = json.dumps({"status": status, "configuration": extract.model_status()})
+    assert proxy not in exposed and "password" not in exposed and "proxy" not in exposed
+
+
+def test_ambient_proxy_environment_is_never_implicitly_used(monkeypatch):
+    enable_deepseek(monkeypatch)
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(name, "http://ambient.example.test:8080")
+    calls, clients = mock_provider(monkeypatch, completion("{}"))
+    _, status = extract.extract_with_status("Wool", "Wool", {})
+    assert status["mode"] == "model" and len(calls) == 1
+    assert "proxy" not in clients[0] and clients[0]["trust_env"] is False
+
+
+@pytest.mark.parametrize("proxy", [
+    "ftp://proxy.example.test", "socks4://proxy.example.test:1080", "http://",
+    "http://proxy.example.test:broken", "http://proxy.example.test:0", "http://proxy.example.test:70000",
+    "http://proxy.example.test/path", "http://proxy.example.test?secret=private", "http://proxy.example.test?",
+    "http://proxy.example.test#fragment", "http://proxy.example.test#", "http://proxy.\nexample.test",
+    "http://private user:password@proxy.example.test", "http://user:%0d%0a@proxy.example.test",
+    "http://user:%xx@proxy.example.test", "http://@proxy.example.test", "http://proxy.example.test\\other",
+])
+def test_invalid_proxy_fails_before_client_creation_and_does_not_leak(monkeypatch, proxy):
+    enable_deepseek(monkeypatch)
+    monkeypatch.setenv("BUYERMCP_MODEL_PROXY", proxy)
+    calls, clients = mock_provider(monkeypatch, completion("{}"))
+    fields, status = extract.extract_with_status("200 m, ship to Shanghai", "Wool", {})
+    assert fields == {"quantity": 200, "unit": "m", "destination": "Shanghai"}
+    assert status["mode"] == "rules" and status["fallback_reason"] == "unavailable"
+    assert not calls and not clients
+    assert proxy not in json.dumps(status) and "private" not in json.dumps(status)
+
+
+def test_proxy_failure_never_retries_direct_and_keeps_error_opaque(monkeypatch):
+    enable_deepseek(monkeypatch)
+    monkeypatch.setenv("BUYERMCP_MODEL_PROXY", "http://proxy.example.test:8080")
+    calls, clients = mock_provider(monkeypatch, error=httpx.ProxyError("private proxy credentials"))
+    _, status = extract.extract_with_status("200 m, ship to Shanghai", "Wool", {})
+    assert len(calls) == len(clients) == 1 and clients[0]["proxy"]
+    assert status["mode"] == "rules" and status["fallback_reason"] == "unavailable"
+    assert "private" not in json.dumps(status)
+
+
+def test_missing_socks_dependency_keeps_draft_usable_without_leaking_configuration(monkeypatch):
+    enable_deepseek(monkeypatch)
+    monkeypatch.setenv("BUYERMCP_MODEL_PROXY", "socks5h://proxy.example.test:1080")
+
+    def unavailable(**kwargs):
+        raise ImportError("socks dependency unavailable: private proxy details")
+
+    monkeypatch.setattr(httpx, "Client", unavailable)
+    fields, status = extract.extract_with_status("200 m, ship to Shanghai", "Wool", {})
+    assert fields["quantity"] == 200 and status["fallback_reason"] == "unavailable"
+    assert "private" not in json.dumps(status)
+
+
+def test_model_uses_system_tls_context_with_certificate_and_hostname_verification(monkeypatch):
+    enable_deepseek(monkeypatch)
+    calls, clients = mock_provider(monkeypatch, completion("{}"))
+    _, status = extract.extract_with_status("Wool", "Wool", {})
+    assert status["mode"] == "model" and len(calls) == len(clients) == 1
+    context = clients[0]["verify"]
+    assert isinstance(context, ssl.SSLContext)
+    assert context.check_hostname is True and context.verify_mode == ssl.CERT_REQUIRED
+    assert clients[0]["trust_env"] is False
+
+
+@pytest.mark.parametrize("failure", [OSError("private CA path unavailable"), ssl.SSLError("private CA contents invalid")])
+def test_broken_system_trust_store_preserves_rules_without_creating_client(monkeypatch, failure):
+    enable_deepseek(monkeypatch)
+    calls, clients = mock_provider(monkeypatch, completion("{}"))
+
+    def unavailable():
+        raise failure
+
+    monkeypatch.setattr(extract.ssl, "create_default_context", unavailable)
+    fields, status = extract.extract_with_status("200 m, ship to Shanghai", "Wool", {})
+    assert fields == {"quantity": 200, "unit": "m", "destination": "Shanghai"}
+    assert status["mode"] == "rules" and status["fallback_reason"] == "unavailable"
+    assert not calls and not clients
+    assert "private" not in json.dumps(status)

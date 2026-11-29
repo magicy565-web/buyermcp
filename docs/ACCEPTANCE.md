@@ -6,17 +6,19 @@
 
 范围：在原有 Web adapter 增加中文买家工作台、cookie/CSRF 浏览器适配；服务端 DeepSeek 严格提取与可见回退；新需求隔离、澄清刷新恢复；复用既有商家发现、预览/明确确认、追踪和报价发布。
 
+首轮前端功能版本：[08890aad79743fdcdf33ab727b7dbdabc90602e5](https://github.com/magicy565-web/buyermcp/commit/08890aad79743fdcdf33ab727b7dbdabc90602e5)。其 Git tree 为 `592ece441b502a9789338734c6f37088ce99a39c`，与当时本地验收文件树精确一致。此后在同一分支补充显式模型代理及系统 TLS 信任库支持，以下记录对应最终源码和真实调用验证。
+
 ### 当前全量回归
 
 ```bash
-.venv/bin/python -m pytest tests_pg -q --junitxml=/tmp/buyermcp-frontend-tests.xml
+.venv/bin/python -m pytest tests_pg -q --junitxml=/tmp/buyermcp-frontend-final-tests.xml
 ```
 
 ```text
-216 passed, 1 warning, 89 subtests passed in 35.14s
+245 passed, 1 warning, 89 subtests passed in 36.25s
 ```
 
-包含原有统一采购核心、真实 stdio MCP、网络授权、商家协议与恢复回归，以及新增 24 项浏览器适配回归和 70 项模型提取/失败/精度校验。数据库为独立、可销毁的真实 PostgreSQL 16.2；未触及生产数据。模型 HTTP 和商家 backend 均为明确 fixture。唯一 warning 仍为 `RuntimeDirWarning`，不影响结果。
+包含原有统一采购核心、真实 stdio MCP、网络授权、商家协议与恢复回归，以及新增 24 项浏览器适配回归和 99 项模型提取/失败/精度/网络配置校验。数据库为独立、可销毁的真实 PostgreSQL 16.2；未触及生产数据。回归中的模型 HTTP 和商家 backend 均为明确 fixture；真实模型验证另外记录。唯一 warning 仍为 `RuntimeDirWarning`，不影响结果。
 
 浏览器测试覆盖服务端密钥不进入 HTML/JSON、cookie/CSRF/Origin/Host 隔离、生产 `__Host-` cookie、JSON/32 KiB 限制、会话过期与显式重建、草稿/Case revision、幂等确认、清理新需求上下文、澄清刷新恢复，以及所有商家预览、确认、状态读取、跟踪和审核发布路径。
 
@@ -35,7 +37,7 @@
 
 首轮发现装饰箭头字体缺失及按钮加载后图标丢失，改为 SVG 和保留 DOM 子节点；以上完整浏览器流程已针对最终 UI 重新运行通过。后端 Python 源码未因该显示修复变化。测试服务器、浏览器、临时数据库均已停止。
 
-[实际工作台截图](assets/buyer-workspace.png) 为独立测试环境中的示例需求。没有真实用户资料、商家凭据或商业报价。真实服务器 HTTP 路由也单独执行了同一 fixture 闭环；浏览器测试与 HTTP 测试均不代表实际商家接入验收。
+[实际工作台截图](assets/buyer-workspace.png) 为独立测试环境内，页面通过真实 DeepSeek 解析的示例需求。没有真实用户资料、商家凭据或商业报价。真实服务器 HTTP 路由也单独执行了同一 fixture 闭环；浏览器测试与 HTTP 测试均不代表实际商家接入验收。
 
 ### 构建及来源
 
@@ -44,22 +46,35 @@
 最终 wheel：`buyermcp-2.0.0.dev0-py3-none-any.whl`，SHA-256：
 
 ```text
-519ae06b333e1cc7720dfde19a7b2af449ad3a1b0ddf379a8cf99a069854d48c
+8d75b5b6235c512c2448ca35f7f8d0098b0728d5ceba6c438942f840788736cc
 ```
 
 源码摘要按 `sourcing_mcp` 内 `.py/.sql/.html/.css/.js` 路径排序，逐文件 `path + NUL + SHA256 + newline`，最后附 `pyproject.toml`、`requirements.txt`。共 **71 个文件**，manifest SHA-256：
 
 ```text
-743d929e43cbe14ea7cb85931b8967006c17049f112edfae81eb97a6a315dc15
+1917fba46cffcebd4beba89c4d88192ebb8f3fc74af6106bd055c40e675d02d7
 ```
 
 该摘要不包含 README、验收文档和文档截图，避免自引用。另通过 `node --check`、`compileall`、`git diff --check`、本地文档链接检查及待发布源码/wheel 的实际密钥内容扫描。
 
 ### DeepSeek 与部署边界
 
-服务端支持 `DEEPSEEK_API_KEY`、默认 `https://api.deepseek.com` / `deepseek-flash`；本地私有配置已写入 Git 忽略路径。真实合成需求 smoke request 返回规则回退，底层网络为 `httpx.ConnectError`，没有取得 DeepSeek HTTP 成功响应。因此**不能认定凭据有效、额度可用或真实模型调用成功**；也没有把该连接失败描述为 key 无效。模型错误体与密钥未进入输出、前端或 Git。
+服务端支持 `DEEPSEEK_API_KEY`、默认 `https://api.deepseek.com` / `deepseek-flash`；本地私有配置位于 Git 忽略路径。最初直接连接在受控执行环境失败；核对实际出口后，补充服务端显式 `BUYERMCP_MODEL_PROXY`，并采用系统 TLS 信任库，保持 `check_hostname=True` 和 `CERT_REQUIRED`。默认不自动读取系统代理，也不关闭证书校验。
 
-当前交付没有生产迁移、生产部署、真实商家调用、实际商业报价、下单、签约或付款。`main` 保持原状态。前端和本地全量测试完成不能替代远端 CI；上轮 CI 的已核验账单阻塞记录保留在下方历史章节，当前提交的远端状态需按精确 SHA 单独核验。
+已经完成两层真实模型验证：
+
+1. 官方 `POST /chat/completions` 返回 **HTTP 200**，`deepseek-flash`、`finish_reason=stop`；合成需求“两百米、送到上海”解析为 `quantity=200`、`unit=m`、`destination=上海`。该独立 smoke 的 usage 为 121 tokens。
+2. 在临时 PostgreSQL 和 Chromium 中实际点击工作台提交同一类中文需求，应用自身调用 DeepSeek，响应为 **`provider=deepseek`、`mode=model`**；浏览器表单显示 **200 米、上海**，0 页面/console/网络错误。不是规则回退，也不是模型 HTTP mock。
+
+执行环境的代理地址按每次运行动态注入，没有将临时出口地址写入仓库或固定在应用中。只发送了合成采购需求；没有联系人、真实订单或商家资料。模型原始错误体、密钥和代理认证信息不进入公开状态、前端、日志或 Git；私有 key 文件未提交。凭据本次调用有效不代表永久额度或未来可用性。
+
+当前交付没有生产迁移、生产部署、真实商家调用、实际商业报价、下单、签约或付款。`main` 保持原状态。前端和本地全量测试完成不能替代远端 CI。
+
+已核验功能提交 `08890aa` 的 [PR CI run 46318586688](https://github.com/magicy565-web/buyermcp/actions/runs/46318586688)：Python 3.11 / 3.12 两项 job 均 failure，没有执行测试步骤；check-runs `141521159338` 和 `141521159088` 的 GitHub 注释均为：
+
+> The job was not started because your account is locked due to a billing issue.
+
+因此本轮远端测试仍未执行，需要账户管理员解除 GitHub 账单锁定后重跑。没有修改账户支付设置，也没有将本地测试结果替换成远端通过。
 
 ---
 

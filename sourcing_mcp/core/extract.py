@@ -10,10 +10,11 @@ import json
 import math
 import os
 import re
+import ssl
 import time
 from decimal import Decimal, DecimalException
 from typing import Any, Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 UNITS = {
     "m": "m", "meter": "m", "meters": "m", "metre": "m", "metres": "m", "米": "m",
@@ -178,6 +179,33 @@ def model_configured() -> bool:
     return _valid_settings(_model_settings())
 
 
+def _model_proxy() -> Optional[str]:
+    """An explicit server setting only; never inherit HTTP(S)_PROXY/ALL_PROXY.
+
+    Credentials in a proxy URL are accepted for operator-managed proxy auth, but
+    neither the URL nor parsing exceptions are exposed through model status.
+    """
+    value = os.environ.get("BUYERMCP_MODEL_PROXY", "").strip()
+    if not value:
+        return None
+    if (len(value) > 4096 or any(ord(char) < 33 or ord(char) > 126 for char in value)
+            or "\\" in value or "?" in value or "#" in value
+            or re.search(r"%(?![0-9a-fA-F]{2})", value)):
+        raise ValueError("Invalid model proxy configuration")
+    try:
+        url = urlsplit(value)
+        if (url.scheme not in {"http", "https", "socks5", "socks5h"} or not url.hostname
+                or url.port == 0 or url.path not in {"", "/"} or url.query or url.fragment
+                or url.username == ""):
+            raise ValueError("Invalid model proxy configuration")
+        for part in (url.username, url.password):
+            if part is not None and any(ord(char) < 32 or ord(char) == 127 for char in unquote(part)):
+                raise ValueError("Invalid model proxy configuration")
+    except ValueError:
+        raise ValueError("Invalid model proxy configuration") from None
+    return value
+
+
 def _json_object(pairs: list) -> dict:
     value = {}
     for key, item in pairs:
@@ -288,7 +316,15 @@ def _model_extract_with_status(message: str, product_name: str, current: dict) -
         payload["thinking"] = {"type": "disabled"}
     try:
         started = time.monotonic()
-        with httpx.Client(timeout=httpx.Timeout(12, connect=5), follow_redirects=False, trust_env=False) as client:
+        proxy = _model_proxy()
+        # Keep proxy selection explicit. A failing configured proxy never causes
+        # an automatic direct connection or a retry via another route/provider.
+        proxy_options = {"proxy": proxy} if proxy else {}
+        # Match the merchant transport's system trust store. This preserves
+        # certificate and hostname verification, including operator-installed CAs.
+        tls = ssl.create_default_context()
+        with httpx.Client(timeout=httpx.Timeout(12, connect=5), follow_redirects=False,
+                          trust_env=False, verify=tls, **proxy_options) as client:
             with client.stream("POST", base.rstrip("/") + "/chat/completions",
                                headers={"Authorization": "Bearer " + key, "Accept-Encoding": "identity"},
                                json=payload) as response:
@@ -305,7 +341,8 @@ def _model_extract_with_status(message: str, product_name: str, current: dict) -
                     raw.extend(chunk)
         fields = _parse_model_response(bytes(raw))
         return fields, {**status, "mode": "model", "fallback_reason": None}
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, IndexError, AttributeError, RecursionError, DecimalException):
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, KeyError, IndexError,
+            AttributeError, RecursionError, DecimalException, ImportError, OSError):
         # Errors and provider bodies may include credentials or buyer text. They
         # are neither logged nor returned; the buyer can continue with rule/edit UI.
         return {}, {**status, "fallback_reason": "unavailable"}

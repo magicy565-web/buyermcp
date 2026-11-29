@@ -4,9 +4,11 @@
 
 本轮继续在同一 V2 主线上开发：**中文买家工作台 + 服务端 DeepSeek 需求理解**，入口为 `/buyer/{site_slug}`。审阅：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3)。当前测试、构建、浏览器及真实服务验证分别记录在 [开发验收记录](docs/ACCEPTANCE.md)。
 
-本地全量验证：**216 tests + 89 subtests passed**；真实 Chromium 已走通桌面和手机端采购界面，0 JavaScript / 网络 / API 错误。DeepSeek 配置和回退路径已实现；当前执行环境的 API 直连失败，尚未验证真实凭据有效性或模型成功响应。尚无生产部署。
+本地全量验证：**245 tests + 89 subtests passed**；真实 Chromium 已走通桌面和手机端采购界面，0 JavaScript / 网络 / API 错误。DeepSeek 官方 API 和页面内的真实模型解析均已验证成功；中文“两百米、送到上海”正确形成 200 米、上海的草稿，返回 `mode=model`。尚无生产部署。
 
-![本地 Chromium 中的买家工作台，示例需求与规则整理模式](docs/assets/buyer-workspace.png)
+首轮前端功能提交：[08890aa](https://github.com/magicy565-web/buyermcp/commit/08890aad79743fdcdf33ab727b7dbdabc90602e5)。该提交的 [远端 CI](https://github.com/magicy565-web/buyermcp/actions/runs/46318586688) 仍因 GitHub 账户账单锁定未启动测试作业，不能标记远端验收通过；后续在同一分支补充模型网络兼容与真实调用验收。
+
+![本地 Chromium 中的买家工作台，DeepSeek 真实解析示例需求](docs/assets/buyer-workspace.png)
 
 BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：在明确的买家委托和供应方授权范围内，让 Buyer Agent 直接向商家 Agent 核实能力、提出问题、提交 RFQ、读取真实商家返回的报价，再经运营审核向买家发布。
 
@@ -138,6 +140,8 @@ python -m uvicorn sourcing_mcp.web.app:create_app --factory --host 127.0.0.1 --p
 ```
 
 这些配置只属于服务端，禁止放入浏览器脚本或公开环境变量。`.env.local` 被 Git 忽略，但应用仍需通过启动环境加载其中的配置；仅创建文件不会自动启用模型。`PUBLIC_BASE_URL` 的协议、主机和端口必须与浏览器实际访问地址一致。生产使用 HTTPS、稳定且至少 32 字符的 `BUYERMCP_BROWSER_SECRET`，以及 `__Host-` / Secure / HttpOnly / SameSite Strict cookie。开发未设稳定 secret 时，应用重启会使浏览器会话签名失效。
+
+模型默认直接连接。组织网络要求代理时，可在启动环境显式设置 `BUYERMCP_MODEL_PROXY`，支持 HTTP(S) / SOCKS；不会自动使用系统代理或在失败后更换出口。TLS 使用系统信任库并保持证书和主机名校验。该设置只影响模型调用，商家 RPC 的网络规则不变。
 
 工作台显示“已配置”只代表配置齐全；每次请求另外标识模型是否完成解析。超时、服务错误或不合法输出会回退到规则提取，可继续检查和修改草稿。默认模型及接口以 [DeepSeek 官方文档](https://api-docs.deepseek.com/) 为准，模型可以通过环境变量覆盖。模型仅帮助理解产品数量、单位、用途、目的地和样品需求，不能生成授权、商家、价格或执行采购动作。
 
