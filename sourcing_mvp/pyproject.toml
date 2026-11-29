@@ -4,14 +4,29 @@ build-backend = "setuptools.build_backend"
 
 [project]
 name = "sourcing-mvp"
-version = "0.1.0"
-description = "AI Sourcing Partner for Global Buyers - MVP"
+version = "0.2.0"
+description = "Buyer Site MCP and direct merchant Agent procurement"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.0.0",
-    "pydantic>=2.0.0",
+    "mcp>=1.29,<2",
+    "pydantic[email]>=2.11,<3",
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.31.1,<1",
+    "python-multipart>=0.0.18,<1",
+    "requests>=2.32,<3",
+    "httpx>=0.28,<1",
 ]
+
+[project.scripts]
+buyer-site-mcp = "sourcing_mvp.buyer_site_mcp.__main__:main"
+
+[tool.setuptools]
+packages = ["sourcing_mvp", "sourcing_mvp.tools", "sourcing_mvp.data", "sourcing_mvp.buyer_site_mcp", "sourcing_mvp.merchant_adapter"]
+package-dir = {sourcing_mvp = "."}
+
+[tool.setuptools.package-data]
+sourcing_mvp = ["static/*", "data/*.json", "*.md", "buyer_site_mcp/*.md", "merchant_adapter/*.md"]
 
 [project.optional-dependencies]
 dev = [
@@ -31,4 +46,5 @@ target-version = "py311"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
+testpaths = ["."]
+python_files = ["test_merchant_agents.py", "test_agentic_regressions.py", "test_merchant_transport.py", "test_merchant_adapter.py", "test_buyer_site_mcp.py", "test_buyer_site_api.py"]

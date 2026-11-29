@@ -1,5 +1,8 @@
 """
-AI Sourcing Partner - MVP MCP Server
+Legacy compatibility MCP Server. New integrations use sourcing_mvp.buyer_site_mcp.
+
+This mixed tool surface is for a trusted local legacy client only. Do not expose
+it as a multi-tenant service; the dedicated Buyer Site API supplies that boundary.
 
 6 个核心工具：
 1. discover_suppliers - 发现供应商

@@ -244,8 +244,12 @@ class Database:
         return None
 
     def update_case(self, case_id: str, updates: dict):
-        """更新案例"""
-        updates["updated_at"] = datetime.now().isoformat()
+        """Update a legacy case; agent-managed cases use versioned service APIs."""
+        allowed = {"initial_query", "product_description", "requirements", "status",
+                   "discovered_suppliers", "message_count"}
+        if not updates or not set(updates).issubset(allowed):
+            raise ValueError("Invalid legacy case update fields")
+        updates = {**updates, "updated_at": datetime.now().isoformat()}
 
         set_clauses = []
         values = []
@@ -258,6 +262,10 @@ class Database:
         values.append(case_id)
 
         with self.get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            has_events = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='procurement_event'").fetchone()
+            if has_events and conn.execute("SELECT 1 FROM procurement_event WHERE case_id=? LIMIT 1", (case_id,)).fetchone():
+                raise ValueError("Agent-managed cases must be updated through AgentProcurement.update_case")
             conn.execute(
                 f"UPDATE sourcing_case SET {', '.join(set_clauses)} WHERE id = ?",
                 values

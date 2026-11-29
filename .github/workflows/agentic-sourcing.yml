@@ -1,0 +1,47 @@
+name: Agentic sourcing
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, feat/merchant-agent-procurement]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agentic-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: sourcing_mvp/requirements.txt
+      - name: Install active Buyer MCP package
+        run: python -m pip install .
+      - name: Verify installed CLI and dependency compatibility
+        run: |
+          buyer-site-mcp --help
+          python -m pip check
+      - name: Run offline contract and integration tests
+        run: >-
+          python -m unittest
+          sourcing_mvp.test_merchant_agents
+          sourcing_mvp.test_agentic_regressions
+          sourcing_mvp.test_merchant_transport
+          sourcing_mvp.test_merchant_adapter
+          sourcing_mvp.test_buyer_site_mcp
+          sourcing_mvp.test_buyer_site_api -v

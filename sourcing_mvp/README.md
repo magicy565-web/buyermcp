@@ -1,3 +1,5 @@
+> 当前 Agentic Sourcing 开发入口为 [Buyer Site MCP](buyer_site_mcp/README.md)，实现与测试状态见 [开发记录](../docs/AGENTIC_SOURCING_DEVELOPMENT.md)。以下为旧单用户 MVP 的历史使用说明。
+
 # Sourcing MVP - AI Sourcing Partner
 
 极简采购助手 MVP 实现。
