@@ -18,6 +18,7 @@ def load(cur, token: str) -> dict:
         raise AgentError(404, "LINK_NOT_FOUND", "This quote link is not valid.")
     cur.execute(
         """SELECT d.id AS dispatch_id, d.status AS dispatch_status, d.link_expires_at, d.supplier_id,
+                  d.rfq_version, r.version AS current_rfq_version,
                   r.id AS rfq_id, r.status AS rfq_status, r.title, r.delivery_city, r.notes_original, r.project_id,
                   i.id AS item_id, i.part_name, i.quantity, i.quantity_unit, i.notes_original AS item_notes,
                   coalesce(s.name_en, s.legal_name_zh) AS supplier_name
@@ -31,6 +32,8 @@ def load(cur, token: str) -> dict:
         raise AgentError(410, "LINK_EXPIRED", "This quote link has expired. Reply to the email to ask for a new one.")
     if row["rfq_status"] in ("cancelled", "closed"):
         raise AgentError(410, "REQUEST_CLOSED", "The buyer has closed this request.")
+    if row["rfq_version"] != row["current_rfq_version"]:
+        raise AgentError(410, "REQUEST_AMENDED", "The buyer has amended this request.")
     return row
 
 
@@ -45,6 +48,8 @@ def _decimal(value: str, name: str, positive: bool = True) -> Decimal:
 
 
 def submit(cur, token: str, form: dict) -> str:
+    row = load(cur, token)
+    cur.execute("SELECT p.id FROM project p JOIN rfq r ON r.project_id=p.id WHERE r.id=%s FOR UPDATE OF p,r", (row["rfq_id"],))
     row = load(cur, token)
     currency = (form.get("currency") or "").upper()
     incoterm = (form.get("incoterm") or "").upper()
@@ -75,10 +80,10 @@ def submit(cur, token: str, form: dict) -> str:
     if previous:
         cur.execute("UPDATE quote SET status = 'superseded' WHERE id = %s AND status = 'submitted'", (previous["id"],))
     cur.execute(
-        """INSERT INTO quote (rfq_id, supplier_id, dispatch_id, version, supersedes_id, currency, tax_included, tax_rate, incoterm,
+        """INSERT INTO quote (rfq_id, rfq_version, supplier_id, dispatch_id, version, supersedes_id, currency, tax_included, tax_rate, incoterm,
                               payment_terms, valid_until, quoted_by_name, source_channel, supplier_note_original)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'h5_link', %s) RETURNING id""",
-        (row["rfq_id"], row["supplier_id"], row["dispatch_id"], (previous["version"] + 1) if previous else 1,
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'h5_link', %s) RETURNING id""",
+        (row["rfq_id"], row["rfq_version"], row["supplier_id"], row["dispatch_id"], (previous["version"] + 1) if previous else 1,
          previous["id"] if previous else None, currency, tax_included, tax_rate, incoterm, payment,
          datetime.combine(valid, time(23, 59), tzinfo=timezone.utc), name, note))
     quote_id = cur.fetchone()["id"]
@@ -96,6 +101,18 @@ def submit(cur, token: str, form: dict) -> str:
 
 
 def release(cur, quote_id: str, operator: str) -> None:
+    cur.execute("""SELECT r.project_id,r.id FROM rfq r JOIN project p ON p.id=r.project_id
+                   JOIN quote q ON q.rfq_id=r.id WHERE q.id=%s FOR UPDATE OF p,r""", (quote_id,))
+    if cur.fetchone() is None:
+        raise AgentError(404, "QUOTE_NOT_FOUND", "The quote was not found.")
+    cur.execute("""SELECT q.id FROM quote q JOIN rfq r ON r.id=q.rfq_id
+                   LEFT JOIN rfq_dispatch d ON d.id=q.dispatch_id
+                   WHERE q.id=%s AND q.rfq_version=r.version AND r.status NOT IN ('cancelled','closed')
+                     AND q.status='submitted' AND q.valid_until>clock_timestamp()
+                     AND (d.merchant_state IS NULL OR (d.merchant_state='quoted'
+                          AND q.merchant_revision=d.merchant_revision))""", (quote_id,))
+    if cur.fetchone() is None:
+        raise AgentError(409, "NOT_RELEASABLE", "Only a current, valid and unconflicted quote can be released.")
     cur.execute("""UPDATE quote SET released_at = now(), released_by = %s WHERE id = %s AND released_at IS NULL
                    RETURNING rfq_id""", (operator, quote_id))
     row = cur.fetchone()

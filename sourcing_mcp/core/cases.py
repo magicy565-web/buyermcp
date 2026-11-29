@@ -14,7 +14,7 @@ from psycopg.types.json import Jsonb
 from . import extract, matching, security
 from .events import AgentError, record
 
-SESSION_TTL = timedelta(hours=1)
+SESSION_TTL = timedelta(days=30)
 DRAFT_TTL = timedelta(hours=1)
 QUOTE_WINDOW = timedelta(days=7)
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -25,10 +25,10 @@ def now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _money(value: Optional[Decimal]) -> str:
+def _money(value: Optional[Decimal]) -> Optional[str]:
     """At least two decimals, never scientific notation: 18.5 -> "18.50", 0.125 -> "0.125"."""
     if value is None:
-        return "0.00"
+        return None
     normalized = value.normalize()
     return format(normalized.quantize(Decimal("0.01")) if normalized.as_tuple().exponent > -2 else normalized, "f")
 
@@ -69,10 +69,13 @@ def create_session(cur, site: dict, page_url: str, locale: str) -> str:
 def get_session(cur, site: dict, session_id: Optional[str]) -> dict:
     if not session_id or not UUID.match(session_id):
         raise AgentError(401, "SESSION_EXPIRED", "This conversation expired. Start a new one.")
-    cur.execute("SELECT * FROM visitor_session WHERE id = %s AND site_id = %s AND expires_at > now()", (session_id, site["id"]))
+    cur.execute("SELECT * FROM visitor_session WHERE id = %s AND site_id = %s AND expires_at > clock_timestamp()", (session_id, site["id"]))
     session = cur.fetchone()
     if session is None:
         raise AgentError(401, "SESSION_EXPIRED", "This conversation expired. Start a new one.")
+    cur.execute("SELECT 1 FROM agent WHERE id=%s AND buyer_org_id=%s AND status='active'", (session["agent_id"], session["buyer_org_id"]))
+    if cur.fetchone() is None:
+        raise AgentError(403, "AGENT_INACTIVE", "This buyer agent is not active.")
     return session
 
 
@@ -225,7 +228,12 @@ def confirm_draft(cur, session: dict, draft_id: str, revision: int, key: str) ->
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id, created_at""",
         (session["buyer_org_id"], title, session["agent_id"], session["site_id"], session["id"], draft["page_path"], Jsonb(product), Jsonb(fields)))
     project = cur.fetchone()
-    categories, matches = matching.find(cur, product, fields)
+    from .merchant_qualification import enabled as merchant_enabled
+    if merchant_enabled():
+        categories, matches = [], []
+        cur.execute("UPDATE project SET sourcing_mode='merchant_agent' WHERE id=%s", (project["id"],))
+    else:
+        categories, matches = matching.find(cur, product, fields)
     cur.execute(
         """INSERT INTO rfq (project_id, buyer_org_id, created_by_agent_id, title, category, delivery_city, quote_deadline, notes_original)
            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id""",
@@ -239,6 +247,7 @@ def confirm_draft(cur, session: dict, draft_id: str, revision: int, key: str) ->
            VALUES (%s, 1, %s, %s, %s, %s, %s)""",
         (rfq_id, title, title, fields["quantity"], fields["unit"], notes or None))
     cur.execute("UPDATE rfq SET status = 'pending_approval' WHERE id = %s", (rfq_id,))
+    _save_revision(cur, rfq_id, 1, title, product, fields)
     cur.execute(
         """INSERT INTO rfq_approval (rfq_id, rfq_version, requested_by_agent_id, supplier_ids, buyer_note, match_details)
            VALUES (%s, 1, %s, %s::uuid[], %s, %s)""",
@@ -257,26 +266,103 @@ def confirm_draft(cur, session: dict, draft_id: str, revision: int, key: str) ->
 
 # ---------------------------------------------------------------- the buyer's case view
 
+def _save_revision(cur, rfq_id, version, title, product, requirements):
+    cur.execute("""INSERT INTO rfq_revision(rfq_id,version,snapshot)
+                   VALUES (%s,%s,%s)""",
+                (rfq_id, version, Jsonb({"title": title, "product": product, "requirements": requirements})))
+
+
+def update_case(cur, session, case_id, expected_version, fields):
+    """Amend intent explicitly; all earlier disclosures/quotes remain historical."""
+    from .merchant_protocol import text_field
+    allowed = {"product_description", "quantity", "unit", "destination", "application", "sample_request"}
+    if type(expected_version) is not int or expected_version < 1 or not isinstance(fields, dict) or not fields or set(fields) - allowed:
+        raise AgentError(422, "INVALID_CASE_UPDATE", "Supply a current version and supported requirement fields.")
+    if not UUID.match(str(case_id)):
+        raise AgentError(404, "CASE_NOT_FOUND", "The case was not found.")
+    cur.execute("""SELECT p.*,r.id AS rfq_id,r.version,r.status AS rfq_status
+                   FROM project p JOIN rfq r ON r.project_id=p.id
+                   WHERE p.id=%s AND p.session_id=%s AND p.site_id=%s AND p.buyer_org_id=%s
+                   FOR UPDATE OF p,r""", (case_id, session["id"], session["site_id"], session["buyer_org_id"]))
+    row = cur.fetchone()
+    if not row:
+        raise AgentError(404, "CASE_NOT_FOUND", "The case was not found.")
+    if row["version"] != expected_version:
+        raise AgentError(409, "CASE_CHANGED", "Read the current case version before editing it.")
+    if row["status"] != "active" or row["rfq_status"] not in {"pending_approval", "approved", "sent", "quoted"}:
+        raise AgentError(409, "CASE_NOT_EDITABLE", "This case cannot be amended in its current state.")
+    cur.execute("""SELECT 1 FROM rfq_dispatch WHERE rfq_id=%s AND
+                   (merchant_state IN ('sending','delivery_unknown') OR
+                    (qualification_id IS NULL AND status IN ('queued','sent','opened')))
+                   LIMIT 1""", (row["rfq_id"],))
+    if cur.fetchone():
+        raise AgentError(409, "DELIVERY_UNRESOLVED", "Reconcile the outstanding delivery before changing requirements.")
+    current = row["requirements"] or {}
+    changes = {key: value for key, value in fields.items() if key != "product_description"}
+    cleaned = extract.sanitize({**current, **changes})
+    clear_application = "application" in changes and changes["application"] == ""
+    required_changes = set(changes) - ({"application"} if clear_application else set())
+    if "unit" in changes and (not isinstance(changes["unit"], str) or changes["unit"].lower() not in extract.UNITS):
+        raise AgentError(422, "INVALID_REQUIREMENTS", "Choose a supported quantity unit.")
+    if not {"quantity", "unit", "destination"} <= set(cleaned) or any(key not in cleaned for key in required_changes):
+        raise AgentError(422, "INVALID_REQUIREMENTS", "Review the quantity, unit, destination and optional fields.")
+    quantity = Decimal(str(cleaned["quantity"]))
+    if quantity.as_tuple().exponent < -6:
+        raise AgentError(422, "INVALID_REQUIREMENTS", "Quantity supports at most six decimal places.")
+    product = dict(row["product_snapshot"] or {})
+    title = product.get("name") or product.get("title") or row["title"]
+    if "product_description" in fields:
+        try:
+            title = text_field(fields["product_description"], "product description", 4000).strip()
+        except ValueError:
+            raise AgentError(422, "INVALID_REQUIREMENTS", "Enter a valid product description.") from None
+        product["name"] = title
+    if cleaned == current and product == row["product_snapshot"]:
+        return case_view(cur, case_id)
+    version = row["version"] + 1
+    cur.execute("""UPDATE project SET title=%s,product_snapshot=%s,requirements=%s,buyer_reason=NULL WHERE id=%s""",
+                (title, Jsonb(product), Jsonb(cleaned), case_id))
+    cur.execute("""UPDATE rfq SET version=%s,status='pending_approval',title=%s,delivery_city=%s,
+                   notes_original=%s,quote_deadline=%s,updated_at=clock_timestamp() WHERE id=%s""",
+                (version, f"{title}: {cleaned['quantity']:g} {cleaned['unit']}", cleaned["destination"],
+                 cleaned.get("application"), now() + QUOTE_WINDOW, row["rfq_id"]))
+    cur.execute("""UPDATE rfq_item SET part_name=%s,material=%s,quantity=%s,quantity_unit=%s
+                   WHERE rfq_id=%s AND line_no=1""", (title, title, quantity, cleaned["unit"], row["rfq_id"]))
+    _save_revision(cur, row["rfq_id"], version, title, product, cleaned)
+    cur.execute("UPDATE merchant_qualification SET state='stale' WHERE rfq_id=%s AND rfq_version<%s", (row["rfq_id"], version))
+    cur.execute("""UPDATE rfq_dispatch SET merchant_state='stale',failure_reason='rfq_amended'
+                   WHERE rfq_id=%s AND qualification_id IS NOT NULL AND rfq_version<%s""", (row["rfq_id"], version))
+    cur.execute("UPDATE quote SET status='superseded' WHERE rfq_id=%s AND status IN ('submitted','expired')", (row["rfq_id"],))
+    cur.execute("""INSERT INTO rfq_approval(rfq_id,rfq_version,requested_by_agent_id,supplier_ids,buyer_note,match_details)
+                   VALUES (%s,%s,%s,'{}',%s,'[]')""", (row["rfq_id"], version, session["agent_id"], cleaned.get("application")))
+    record(cur, "project", case_id, "rfq.amended", "agent", str(session["agent_id"]),
+           {"rfq_id": str(row["rfq_id"]), "previous_version": row["version"], "version": version,
+            "snapshot": {"product": product, "requirements": cleaned}}, case_id)
+    return case_view(cur, case_id)
+
 def case_view(cur, project_id) -> dict:
     cur.execute(
         """SELECT p.id, p.created_at, p.product_snapshot, p.requirements, p.buyer_reason, p.status AS project_status,
-                  r.id AS rfq_id, r.status AS rfq_status
+                  p.sourcing_mode, r.id AS rfq_id, r.status AS rfq_status, r.version
            FROM project p JOIN rfq r ON r.project_id = p.id WHERE p.id = %s ORDER BY r.created_at LIMIT 1""", (project_id,))
     row = cur.fetchone()
     cur.execute("SELECT decision, supplier_ids FROM rfq_approval WHERE rfq_id = %s ORDER BY created_at DESC LIMIT 1", (row["rfq_id"],))
     approval = cur.fetchone()
     cur.execute(
-        """SELECT d.id, d.status, d.link_expires_at, coalesce(s.name_en, s.legal_name_zh) AS supplier_name
+        """SELECT d.id, d.status, d.merchant_state, d.rfq_version, d.link_expires_at, coalesce(s.name_en, s.legal_name_zh) AS supplier_name
            FROM rfq_dispatch d JOIN supplier s ON s.id = d.supplier_id WHERE d.rfq_id = %s ORDER BY d.created_at""", (row["rfq_id"],))
     dispatches = cur.fetchall()
     cur.execute(
-        """SELECT DISTINCT ON (q.supplier_id) q.id, q.currency, q.incoterm, q.valid_until, q.payment_terms, q.supplier_note_original,
-                  q.submitted_at, q.status, coalesce(s.name_en, s.legal_name_zh) AS supplier_name,
+        """SELECT q.id, q.currency, q.incoterm, q.valid_until, q.payment_terms, q.supplier_note_original,
+                  q.submitted_at, q.status, q.version, q.rfq_version, q.merchant_quote_id, q.merchant_revision,
+                  q.tax_included, q.tax_rate, q.quoted_by_name, coalesce(s.name_en, s.legal_name_zh) AS supplier_name,
                   l.unit_price, l.moq, l.lead_time_days
            FROM quote q JOIN supplier s ON s.id = q.supplier_id
+           LEFT JOIN rfq_dispatch d ON d.id=q.dispatch_id
            JOIN LATERAL (SELECT * FROM quote_line WHERE quote_id = q.id ORDER BY id LIMIT 1) l ON true
-           WHERE q.rfq_id = %s AND q.released_at IS NOT NULL AND q.status IN ('submitted','expired')
-           ORDER BY q.supplier_id, q.version DESC""", (row["rfq_id"],))
+           WHERE q.rfq_id = %s AND q.rfq_version=%s AND q.released_at IS NOT NULL AND q.status IN ('submitted','expired')
+             AND (d.merchant_state IS NULL OR d.merchant_state NOT IN ('conflict','stale'))
+           ORDER BY q.supplier_id, q.version DESC""", (row["rfq_id"], row["version"]))
     quotes = cur.fetchall()
     if row["rfq_status"] == "cancelled":
         status = "declined"
@@ -284,27 +370,47 @@ def case_view(cur, project_id) -> dict:
         status = "closed"
     elif quotes:
         status = "quote_received"
-    elif any(d["status"] in ("sent", "opened", "responded") for d in dispatches):
+    elif any(d["status"] in ("sent", "opened", "responded") and d["rfq_version"] == row["version"] for d in dispatches):
         status = "sent"
     elif row["rfq_status"] == "pending_approval" and approval and approval["decision"] == "pending" and not approval["supplier_ids"]:
-        status = "no_match"
+        status = "under_review" if row["sourcing_mode"] == "merchant_agent" else "no_match"
     elif row["rfq_status"] == "draft":
         status = "created"
     else:
         status = "under_review"
+    cur.execute("""SELECT id,status,scopes,supplier_limit,valid_from,valid_until,
+                          (status='active' AND revoked_at IS NULL AND valid_from<=clock_timestamp()
+                           AND valid_until>clock_timestamp()) AS active_now
+                   FROM agent_mandate WHERE project_id=%s ORDER BY created_at DESC LIMIT 50""", (project_id,))
+    mandates = cur.fetchall()
+    cur.execute("""SELECT id,rfq_version,supplier_id,agent_id,state,result,finished_at
+                   FROM merchant_qualification WHERE project_id=%s ORDER BY created_at DESC LIMIT 50""", (project_id,))
+    qualifications = cur.fetchall()
     product = row["product_snapshot"] or {}
     return {
         "id": str(row["id"]), "status": status, "created_at": iso(row["created_at"]),
+        "version": row["version"], "rfq_id": str(row["rfq_id"]),
+        "mandates": [{"mandate_id": str(m["id"]), "status": m["status"], "active": m["active_now"],
+                      "scopes": m["scopes"], "supplier_limit": m["supplier_limit"],
+                      "valid_until": iso(m["valid_until"])} for m in mandates],
+        "qualification_results": [{"qualification_id": str(q["id"]), "rfq_version": q["rfq_version"],
+                                   "supplier_id": str(q["supplier_id"]), "agent_id": q["agent_id"],
+                                   "recorded_status": q["state"], "result": q["result"],
+                                   "received_at": iso(q["finished_at"])} for q in qualifications],
         "product": {"name": product.get("name", ""), "title": product.get("title", "")},
-        "fields": row["requirements"], "outreach": "email",
+        "fields": row["requirements"], "outreach": "merchant_agent" if row["sourcing_mode"] == "merchant_agent" else "email",
         "matched_count": len(approval["supplier_ids"]) if approval else 0,
         "reason": row["buyer_reason"],
         "requests": [{"id": str(d["id"]), "supplier_name": d["supplier_name"], "status": d["status"],
+                      "merchant_status": d["merchant_state"], "rfq_version": d["rfq_version"],
                       "deadline": iso(d["link_expires_at"]) or ""} for d in dispatches],
         "quotes": sorted([{
             "id": str(q["id"]), "supplier_name": q["supplier_name"], "currency": q["currency"],
+            "version": q["version"], "rfq_version": q["rfq_version"], "merchant_quote_id": q["merchant_quote_id"],
+            "merchant_revision": q["merchant_revision"], "tax_included": q["tax_included"],
+            "tax_rate": str(q["tax_rate"]) if q["tax_rate"] is not None else None, "quoted_by_name": q["quoted_by_name"],
             "unit_price": _money(q["unit_price"]),
-            "moq": int(q["moq"]) if q["moq"] is not None else 0, "lead_time_days": q["lead_time_days"] or 0,
+            "moq": float(q["moq"]) if q["moq"] is not None else None, "lead_time_days": q["lead_time_days"],
             "trade_term": q["incoterm"] or "OTHER", "valid_until": iso(q["valid_until"]),
             "is_expired": q["status"] == "expired" or q["valid_until"] < now(),
             "payment_terms": q["payment_terms"], "notes": q["supplier_note_original"], "submitted_at": iso(q["submitted_at"]),
@@ -327,6 +433,7 @@ def session_state(cur, session: dict) -> dict:
     cur.execute("SELECT * FROM case_draft WHERE session_id = %s ORDER BY created_at", (session["id"],))
     drafts = cur.fetchall()
     return {
+        "session_expires_at": iso(session["expires_at"]),
         "messages": [{"id": m["seq"], "role": m["role"], "kind": m["kind"], "text": m["text"],
                       "draft_id": str(m["draft_id"]) if m["draft_id"] else None,
                       "case_id": str(m["project_id"]) if m["project_id"] else None} for m in messages],

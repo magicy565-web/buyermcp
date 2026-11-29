@@ -5,6 +5,7 @@ at one (for example a Neon branch in CI). Tables are truncated between tests.
 import os
 import tempfile
 import uuid
+from contextlib import nullcontext
 
 import pytest
 from fastapi.testclient import TestClient
@@ -17,7 +18,8 @@ SLUG = "material-notes"
 TOKEN = "service-token-for-tests-only-0123"
 WEBHOOK_SECRET = "webhook-secret-for-tests-0123456789"
 OPS_EMAIL, OPS_PASSWORD = "desk@example.test", "correct horse battery staple"
-TABLES = ("site_notification, inbound_email, outbox_email, ops_session, ops_user, agent_message, quote_line, quote, message, rfq_dispatch, "
+TABLES = ("merchant_qualification, agent_mandate_event, agent_mandate, party_contact_permission, authorization_agreement, network_relationship, party_role, party, "
+          "site_notification, inbound_email, outbox_email, ops_session, ops_user, agent_message, quote_line, quote, message, rfq_dispatch, "
           "rfq_approval, rfq_item, case_draft, rfq, project, visitor_session, idempotency_key, agent, buyer_contact, buyer_org, "
           "supplier_verification, evidence, supplier_contact, supplier, site, event, fx_snapshot")
 
@@ -25,14 +27,11 @@ TABLES = ("site_notification, inbound_email, outbox_email, ops_session, ops_user
 @pytest.fixture(scope="session", autouse=True)
 def database():
     url = os.environ.get("TEST_DATABASE_URL")
-    server = None
-    if not url:
-        import pgserver
-        server = pgserver.get_server(tempfile.mkdtemp(), cleanup_mode="stop")
-        url = server.get_uri()
-    os.environ["DATABASE_URL"] = url
-    db.migrate(url)
-    yield url
+    from .pg_runtime import temporary_postgres
+    with nullcontext(url) if url else temporary_postgres() as test_url:
+        os.environ["DATABASE_URL"] = test_url
+        db.migrate(test_url)
+        yield test_url
 
 
 @pytest.fixture(autouse=True)
@@ -42,7 +41,8 @@ def clean(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://core.example.test")
     monkeypatch.setenv("INBOUND_EMAIL_DOMAIN", "replies.example.test")
     monkeypatch.setenv("CRON_SECRET", "cron-secret-for-tests-0123")
-    for key in ("BUYERMCP_MODEL_BASE_URL", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "RESEND_API_KEY"):
+    for key in ("BUYERMCP_MODEL_BASE_URL", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "RESEND_API_KEY",
+                "BUYERMCP_MERCHANT_QUALIFICATION_ENABLED", "BUYERMCP_MERCHANT_ENABLED", "BUYER_MERCHANT_AGENTS_JSON"):
         monkeypatch.delenv(key, raising=False)
     with db.connect() as conn:
         conn.execute(f"TRUNCATE {TABLES} RESTART IDENTITY CASCADE")

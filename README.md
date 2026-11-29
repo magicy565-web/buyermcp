@@ -1,165 +1,233 @@
-# BuyerMCP V2 — Agentic Sourcing
+# BuyerMCP — Agentic Sourcing
 
-> **唯一候选开发主线（development baseline）**：`feat/private-supply-network-agent-v2`。
-> **状态：开发整合中，未发布、未部署、未完成真实商家验收。** 本文件是当前产品、架构、启动、开发和验收的统一入口；旧版 README、规划与交付报告仅保留历史证据。
+**当前完整开发版：`2.0.0.dev0`，唯一开发主线：`feat/private-supply-network-agent-v2`。**
 
-## 1. 产品定义
+BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：在明确的买家委托和供应方授权范围内，让 Buyer Agent 直接向商家 Agent 核实能力、提出问题、提交 RFQ、读取真实商家返回的报价，再经运营审核向买家发布。
 
-BuyerMCP 是服务海外买家、进口商、经销商及品牌客户的私域智能采购执行层。买家用自然语言表达需求，Buyer Agent 在买家授权及供应方授权范围内联系自有工厂、战略合作商家、OEM/ODM 或品牌商，收集可信且可执行的报价并持续跟进同一采购 Case。
+本版已经接通 PostgreSQL、现有 Buyer Site HTTP 合约、14 个 stdio MCP 工具和商家参考适配器。本文是产品、安装、架构、开发与验收的统一入口。**开发验证与真实商业验收分开记录：本版没有部署，也没有把测试报价当成商业报价。**
 
-不做公共供应商黄页，不依赖固定关键词作为商家能力的最终判断，不重建通用 Agent 宿主、ERP、支付或贸易单证引擎。默认供给范围是有证据、有合作关系、有明确授权的私域网络；外部发现是独立扩展路径，发现不代表准入。
+## 1. 一条完整的采购流程
 
-## 2. 单一开发版本与来源
+1. 买家描述产品、数量和目的地；Agent 澄清缺失信息，生成可编辑草稿。
+2. 买家确认草稿，创建唯一的 PostgreSQL Case（`project`）与 RFQ。
+3. 运营方登记私域网络、商家协议和精确 API endpoint；核验买家联系人并登记项目级委托。
+4. Agent 从当前授权的商家中发现候选，预览允许披露的需求，并用确认 hash 执行一次能力核实。
+5. 商家的能力证据进入现有 RFQ 审批；运营人员选择已核实的商家。
+6. 买家预览冻结的 RFQ，明确确认后发起 `request_quote`。发送记录先提交，网络调用在数据库事务之外执行。
+7. Agent 使用同一 endpoint 和请求 ID 调用 `get_quote`。商家可返回待处理、澄清问题、拒绝或版本化报价。
+8. 报价写入原有 `quote`／`quote_line`，经运营审核发布后，由同一个 Site Case 和 MCP 工具回读。
 
-本开发线继承 `feat/public-site-agent-api` (`64ae08e`) → `feat/postgres-core` (`d9998d4`, PR #2) → 私域供给网络 V2 (`0556d25`)。当前选定的 PostgreSQL 核心是唯一采购业务数据主线；`main` 尚未合并该候选，不作为下一轮功能开发基线。
+商家的响应属于外部证据，始终带有来源和版本。系统不会根据关键词推断最终供应能力，不会生成生产报价，也不会自动下单、签约或付款。
 
-| 历史资产（固定提交） | 处理方式 |
+## 2. 已实现的能力
+
+| 能力 | 当前行为 |
 | --- | --- |
-| [Public-site Agent API](https://github.com/magicy565-web/buyermcp/tree/64ae08ef01170cd6d07e0b455ff20d214208a878) | 已继承；其中 SQLite API 仅作旧实现参考 |
-| [Postgres product core / PR #2](https://github.com/magicy565-web/buyermcp/pull/2) | 已继承；Case、RFQ、报价、审批、通知与 Site HTTP 合约 |
-| [Private Supply Network V2](https://github.com/magicy565-web/buyermcp/tree/0556d25ac7f09d01736d9a6e176428ff079ee7e5) | 已继承；主体、关系、供应方授权、买家委托的领域基础 |
-| [Merchant Agent procurement / PR #1](https://github.com/magicy565-web/buyermcp/pull/1)（`2efebe4`） | 独立 SQLite 分支；只提取 RPC 协议、HTTPS transport、商家端 adapter、幂等与报价版本测试，不合入第二套采购存储或 HTTP API |
-| [Buyer Site PR #30](https://github.com/magicy565-web/buyersite/pull/30)（`e9e6b54`） | 复用既有右侧对话、草稿确认、Case 和报价回读；本仓库不重做前端 |
-| [Buyer Site 内容 MCP PR #29](https://github.com/magicy565-web/buyersite/pull/29)（`6fb0543`） | 站点公开证据读取、未发送草稿与私有 Studio 操作，非采购执行主线 |
-| [Buyer Site Merchant Support PR #23](https://github.com/magicy565-web/buyersite/pull/23)（`d3f67c7`） | 已有客服、Chatwoot、知识、OAuth/MCP 资产；不等于结构化采购 RPC，未证明真实互通 |
+| 自然语言与草稿 | 规则提取、可选模型 refinement、多轮澄清、严格字段校验、草稿 revision 与幂等确认 |
+| 唯一采购核心 | PostgreSQL project / RFQ / RFQ revision / approval / dispatch / quote / event；Site 与 MCP 共用同一服务 |
+| 私域商家发现 | 只返回 registry 和实际数据库授权共同允许的商家；发现不产生外发、不构成能力证据 |
+| 双方授权 | Site、session、Agent、买家联系人、项目委托、网络主体、商家关系、供应方协议、scope、有效期和精确 API permission |
+| 最小披露 | 产品描述、数量、单位、目的地；买家身份脱敏。预算、品牌文件、application 与 sample notes 不会自动对外发送 |
+| 能力核实 | `qualify` 支持 match / no_match / needs_details；match 必须有证据，needs_details 必须有问题 |
+| RFQ 执行 | 运营审批 + 买家精确确认；冻结身份、endpoint、版本和载荷；并发重复确认只保留一个发送尝试 |
+| 未知送达 | 超时、进程中断、接收响应后的数据库失败都保留待核对状态；只读追踪原 ID，不自动换商家、换渠道或重发 |
+| 版本化报价 | 精确十进制金额、多个替代报价、revision 单调性、同 revision 冲突隔离、过期判断、不可变历史 |
+| 需求修改 | 乐观版本检查；已确认送达的 RFQ 可生成新需求版本，旧载荷与报价保留，重新资格核实和审批；未知送达先核对 |
+| 过期预览 | 从未发送的资格预览，以及未发送或已明确 not_found 的询价预览，可原 ID 更新确认 nonce；旧 hash 失效 |
+| 买家回读 | 会话隔离、服务 token 校验、仅展示审核发布的当前报价；提供委托 ID、资格记录、报价审核状态 |
+| 运营配置 | 可信 CLI 登记网络、商家、核验联系人、委托及撤销；现有 ops 界面审批、审阅报价、发布和查看审计 |
+| 可安装交付 | `pip install -e '.[dev]'`、wheel、三个明确入口；SQL migrations 和 HTML templates 随包安装 |
 
-历史仓库 `sourceagent`、`workspace-agent`、`workspacenew`、`Dsh-new`、`openmausbot-worker` 及贸易工具仓库只作已有成果/接口参考；本轮不恢复其他仓库开发。禁止从旧 main 另起一套相同 Case 或 Agent。
+新采购会话有效期为 **30 天**，草稿有效期为一小时，默认 RFQ 窗口为七天。原有会话按已存储的到期时间执行。Site 后端需保留原会话 ID；不同会话不能接管原 Case。该机制不代替买家账户登录或账号恢复。
 
-## 3. 当前架构与最终完整版本
+## 3. 架构与仓库边界
 
-```text
-Existing Buyer Site / Buyer Agent
-        | existing server-to-server HTTP contract
-        v
-BuyerMCP — FastAPI + single PostgreSQL
-  sessions / draft / project (Case) / RFQ / approval / dispatch / quote / event
-  party / network relationship / authorization / agent mandate
-        | authorized execution boundary (integration required)
-        +--> Merchant Agent connector (PR #1 reference, NOT integrated here yet)
-        +--> Existing email / quote portal (legacy compatibility path)
-        v
-Authorized merchant / human-approved quote / buyer readback
+```mermaid
+flowchart TB
+  Site["现有 Buyer Site"] --> API["Site HTTP API"]
+  Host["Buyer Agent 宿主"] --> MCP["14 个 stdio MCP 工具"]
+  API --> Core["同一 BuyerAgent 服务与采购核心"]
+  MCP --> Core
+  Ops["运营配置、审批、报价发布"] --> Core
+  Core --> PG["PostgreSQL：授权、Case、RFQ、报价、审计"]
+  Core --> RPC["已确认的商家 RPC"]
+  RPC --> Merchant["授权商家 Agent 与实际业务 backend"]
 ```
 
-业务身份与授权必须从可信服务端获得；采购 `project` 是 Case 的唯一业务主记录。保留 `rfq`、`rfq_item`、`rfq_approval`、`rfq_dispatch`、`quote`、`quote_line` 与 `event`，新增能力应挂接原记录及原有事件链。不得在生产路径再建立独立 SQLite Case、报价库、任务执行宿主或绕过授权的第二入口。
-
-### 现有代码与未完成整合
-
-| 能力 | 当前候选分支中的事实 |
-| --- | --- |
-| Buyer Site visitor session、对话、需求提取 | 已实现规则提取与可选 AI refinement、草稿编辑与版本 |
-| Case / RFQ | 已实现 PostgreSQL project/RFQ、版本确认、事务和幂等、运营审批 |
-| 供应商发现 | 已实现 registry/category/MOQ/核验线索匹配；**仍非 Agent 实时能力判断** |
-| 旧询价渠道 | 已实现运营审批、邮件 outbox、报价链接、签名回调、报价审核发布和站点通知；真实邮件服务未验收 |
-| 私域供给网络 | 已有 `0003_private_supply_network.sql` 与 `core/network.py` 及专项测试源码 |
-| 授权与委托 | 已有领域记录和部分校验函数；**尚未接入现有匹配、RFQ 派发和所有对外执行路径** |
-| 直达商家 Agent | PR #1 有协议/transport/adapter/测试；本候选尚未整合 |
-| 对话式采购 MCP | PR #1 有独立 stdio 工具；本候选目前使用 REST Site API，不应宣称已有统一采购 MCP 或远程 MCP |
-| 真实采购 | 未取得本完整候选的真实授权商家联调、商业报价或生产验收证据 |
-
-现有 email/portal 流程仅为兼容与测试路径；在网络授权与 Buyer Mandate 贯通执行门禁前，不进行生产外发。邮件不是目标采购链路的自动回退，未配置、未授权或能力不足必须返回明确状态。
-
-## 4. 仓库结构与唯一启动入口
+- 唯一仓库是 `magicy565-web/buyermcp`。本轮没有恢复其他仓库，也没有重建 Buyer Site 前端或通用 Agent 宿主。
+- 当前开发线继承 PostgreSQL core 与私域供给网络。PR #1 的 HTTPS transport、协议、商家 adapter 和测试已移植进 `sourcing_mcp`；没有合入另一套 SQLite 买方 Case 库。
+- 参考商家 adapter 使用自己的 SQLite intake 日志，保存商家接收去重和回复 revision；它属于独立商家进程，不是 BuyerMCP 的第二个采购数据库。
+- 历史 `sourcing_mvp/`、旧 `server.py` / `server_v2.py` / services / tools / `mcp-tools*.json` 不作为本开发版入口。保留历史实现供溯源。
+- `main` 保持原状态，直到本候选经过审查和远端回归。原 PR #1、#2 与历史分支保留开发证据，不强推、不整支混合合并。
 
 ```text
 buyermcp/
-├── README.md                       # Current product and development contract
-├── AGENTS.md                       # Development guardrails
-├── api/index.py                    # Active ASGI entry: api.index:app
-├── requirements.txt                # Active HTTP product dependencies
-├── vercel.json                     # Existing deployment configuration (not deployed)
-├── sourcing_mcp/
-│   ├── cli.py                      # migrate / create-site / ops users / supplier import
-│   ├── core/                       # cases, matching, network, outreach, portal, security, events
-│   ├── migrations/                 # 0001_core, 0002_public_sites, 0003_private_supply_network
-│   └── web/                        # Buyer Site API, ops, quote portal, hooks
-├── tests_pg/                       # PostgreSQL product and network tests
-├── docs/AGENT_CORE.md              # Existing PostgreSQL compatibility flow
-├── docs/PRIVATE_SUPPLY_NETWORK_V2.md # Identity, authorization, mandate model
-└── sourcing_mvp/                   # Archived SQLite prototype; never production entry
+  README.md                         当前产品、运行与验收入口
+  AGENTS.md                         仓库开发规则
+  pyproject.toml                    2.0.0.dev0 包与三个命令入口
+  requirements.txt                  安装同一个根包
+  api/index.py                      现有部署入口 api.index:app
+  sourcing_mcp/
+    core/                           Case、授权、merchant sourcing、报价、审计
+    buyer_agent/                    Site/MCP 共用 facade、严格模型、stdio server
+    merchant_adapter/               商家参考接收器与 backend 接口
+    migrations/                     0001–0005
+    web/                            Site API、ops、报价门户
+  tests_pg/                         PostgreSQL、协议、并发、真实 stdio MCP 回归
+  docs/                             当前接入和验收说明
+  .github/workflows/agentic-sourcing.yml
 ```
 
-`sourcing_mcp/server.py`、`server_v2.py`、旧 services/tools、根目录 `mcp-tools*.json` 属于历史工具层，未被证明连接当前统一采购核心。保留代码和历史，不新增生产入口。`pyproject.toml` 仍是旧包元数据（0.1.0），V2 是产品开发线名称，不是已发布的软件版本号。
+## 4. 安装与运行
 
-## 5. 本地开发与测试
+### 开发环境
 
-使用 Python 3.12、隔离 PostgreSQL 数据库，从仓库根目录执行。不要将真实客户、凭据、供应商数据、报价或日志写入公开 Git 仓库。以下是与当前代码入口核对过的启动说明，不代表本次提交重新执行成功。
+本次验证使用 Python 3.12 和真实 PostgreSQL 16.2。包声明 Python >= 3.11；CI 配置覆盖 Python 3.11 / 3.12 和 PostgreSQL 16。使用独立开发库，不将测试数据库指向业务数据。
 
 ```bash
-git clone https://github.com/magicy565-web/buyermcp.git
+git clone --branch feat/private-supply-network-agent-v2 https://github.com/magicy565-web/buyermcp.git
 cd buyermcp
-git switch feat/private-supply-network-agent-v2
-git pull --ff-only
 python -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt uvicorn pytest pgserver
+python -m pip install -e '.[dev]'
 ```
 
-Windows 使用 `.venv\Scripts\Activate.ps1`；嵌入式 PostgreSQL 的平台可用性需实测，不可用时设置独立测试库 `TEST_DATABASE_URL`。
+Windows 使用 `.venv\Scripts\Activate.ps1`。`.env.example` 列出当前有效配置；应用从进程环境读取配置，不会仅因复制 `.env` 自动加载它。
 
 ```bash
-# Tests: embedded PostgreSQL by default; use ONLY a disposable test database.
-# TEST_DATABASE_URL must NEVER point to production or a shared business database.
-python -m pytest tests_pg -q -c /dev/null --rootdir=.
-```
-
-Windows 可将 `-c /dev/null` 替换为 `-c NUL`。测试 fixture 会迁移数据库并执行 TRUNCATE CASCADE；不使用生产库或包含业务记录的库，不打开真实邮件或模型凭据。所有实际通过数量必须记录对应 commit、Python/Postgres 版本和执行输出。
-
-```bash
-# Use a separate local development database. Replace with your local credentials.
 export DATABASE_URL='postgresql://USER:PASSWORD@127.0.0.1:5432/buyermcp_dev'
 export APP_ENV=development
 export PUBLIC_BASE_URL=http://127.0.0.1:8100
-python -m sourcing_mcp.cli migrate
-python -m sourcing_mcp.cli create-site material-notes 'Material Notes'
-python -m sourcing_mcp.cli create-ops-user desk@example.test 'Local Desk'
-python -m uvicorn api.index:app --host 127.0.0.1 --port 8100
+
+buyermcp migrate
+buyermcp create-site material-notes 'Material Notes'
+buyermcp create-ops-user desk@example.test 'Local Desk'
+python -m uvicorn sourcing_mcp.web.app:create_app --factory --host 127.0.0.1 --port 8100
 ```
 
-创建 ops 用户时交互设置至少 12 字符密码。Site token 只显示一次，存入可信服务端的 secret store。先保持邮件、第三方模型与真实商家凭据未配置；不要将测试服务暴露公网。CLI 供应商导入仅建立资料记录，不代表合作授权。数据库升级前备份，生产迁移须在专门受控进程中执行；不要从 SQLite 原型直接覆盖 PostgreSQL 数据。
+从 checkout 运行 `python -m uvicorn api.index:app --host 127.0.0.1 --port 8100` 等价。数据库迁移只通过显式 CLI 执行；启动服务不会擅自升级 schema。`create-site` 显示一次 service token，保存在可信后端。ops 密码使用交互输入。
 
-检查 `GET /health`、开发环境 `GET /docs`、`/ops/login`。Buyer Site 的 Worker 用服务端变量 `BUYERSITE_SOURCING_URL`、`BUYERSITE_SOURCING_TOKEN`，配置站点 slug 及 `X-Buyersite-Site`；会话操作需 `X-Visitor-Session`。需要站点回推时才在 `create-site` 配置 `--webhook-url`，并安全保存对应 `BUYERSITE_AGENT_WEBHOOK_SECRET`。详见 [AGENT_CORE](docs/AGENT_CORE.md)。
+检查 `GET /health`、开发环境 `GET /docs` 和 `/ops/login`。生产模式关闭交互式文档。既有 Site Worker 使用服务端 `BUYERSITE_SOURCING_URL` / `BUYERSITE_SOURCING_TOKEN` 以及站点 slug；私有 API 需要 Bearer token、`X-Buyersite-Site` 和 `X-Visitor-Session`。
 
-### 当前 HTTP 合约
+### 授权与商家登记
 
-| Path | 用途 |
+按 [运营与授权配置](docs/OPERATOR_SETUP.md) 执行以下可信管理步骤：
+
+```bash
+buyermcp create-network network.json --actor desk@example.test
+buyermcp enroll-merchant merchant.json --actor desk@example.test
+buyermcp verify-buyer-contact buyer-contact.json --actor desk@example.test
+buyermcp authorize-case mandate.json --actor desk@example.test
+```
+
+JSON 文件必须对应实际审阅过的关系、联系人和授权证据，放在私有运营目录。供应商导入、网页 supplier slug、访客会话或 registry 的 `verified: true` 都不能替代授权。
+
+商家 registry 示例只引用 secret 环境变量：
+
+```json
+[
+  {
+    "agent_id": "reviewed-merchant-agent",
+    "merchant_name": "Reviewed merchant",
+    "supplier_id": "INTERNAL_SUPPLIER_UUID",
+    "endpoint": "https://merchant.example.test/procurement",
+    "token_env": "REVIEWED_MERCHANT_TOKEN",
+    "enabled": true,
+    "verified": true
+  }
+]
+```
+
+将此配置放入 `BUYER_MERCHANT_AGENTS_JSON`，令 `REVIEWED_MERCHANT_TOKEN` 引用实际 secret。默认 `BUYERMCP_MERCHANT_ENABLED=0`；准备好指定网络后显式设为 `1`。endpoint 必须是公网 HTTPS，DNS 的全部地址都必须允许，TLS 使用原 host 校验，禁止重定向及环境代理。真实发送仍逐次校验数据库授权。
+
+### Buyer MCP
+
+可信 Agent 宿主绑定身份，不让模型在工具参数中指定其他买家、token 或 endpoint：
+
+```bash
+export BUYERMCP_SITE_SLUG=material-notes
+export BUYERMCP_SITE_TOKEN='SERVICE_TOKEN_FROM_SECRET_MANAGER'
+export BUYERMCP_VISITOR_SESSION='EXISTING_SESSION_UUID'
+buyermcp-agent
+```
+
+这是 **stdio MCP**。本版没有声称实现远程 OAuth MCP 服务。MCP 和 Site 使用同一 PostgreSQL 服务，重新启动 MCP 不创建新采购库。
+
+### 商家进程
+
+使用 [参考 adapter](sourcing_mcp/merchant_adapter/README.md) 接入实际 ERP、CRM 或报价后台。配置 `MERCHANT_AGENT_ID`、`MERCHANT_DATABASE_PATH`、`MERCHANT_CALLERS_JSON` 及受信任的 `MERCHANT_BACKEND_FACTORY=module:factory`，然后运行：
+
+```bash
+buyermcp-merchant
+```
+
+默认只监听本机；公网 HTTPS 由运营方的反向代理终止。没有 backend 或调用方认证时启动失败。适配器没有默认生产报价，`get_quote` 只读已保存结果，不再次执行询价。
+
+## 5. 接口一览
+
+所有 Site 路径前缀均为 `/v1/public-sites/{site_slug}`。详细请求、响应与错误语义见 [Buyer Agent API](docs/BUYER_AGENT_API.md)。
+
+| Site HTTP 路径 | 用途 |
 | --- | --- |
-| `POST /v1/public-sites/{site_slug}/sessions` | 创建访客会话 |
-| `POST /v1/public-sites/{site_slug}/chat` | 对话、需求草稿或缺失信息 |
-| `GET /v1/public-sites/{site_slug}/state` | 读取会话状态 |
-| `PATCH /v1/public-sites/{site_slug}/drafts/{draft_id}` | 按 revision 编辑草稿 |
-| `POST /v1/public-sites/{site_slug}/drafts/{draft_id}/confirm` | revision + UUID Idempotency-Key 确认 Case |
-| `GET /v1/public-sites/{site_slug}/cases/{case_id}` | 读取当前会话拥有的 Case 和已发布报价 |
-| `/ops/...`, `/q/{token}`, `/webhooks/email`, `/cron/tick` | 现有运营、报价门户、签名回调及定时任务；仅兼容路径 |
+| `POST /sessions`、`POST /chat`、`GET /state` | 会话、澄清、草稿与恢复 |
+| `PATCH /drafts/{id}`、`POST /drafts/{id}/confirm` | revision 编辑与幂等创建 Case |
+| `GET /cases/{id}`、`PATCH /cases/{id}` | Case、委托、资格、已发布报价、显式修订 |
+| `GET /cases/{id}/merchant-agents` | 授权的本地商家发现 |
+| `POST /cases/{id}/merchant-qualifications/preview` | 最小披露预览 |
+| `POST /cases/{id}/merchant-qualifications/{qid}/confirm` | 精确确认并执行能力核实 |
+| `GET /cases/{id}/merchant-qualifications/{qid}` | 本地资格结果 |
+| `POST /cases/{id}/merchant-quotes/preview` | 冻结 RFQ 预览 |
+| `POST /cases/{id}/merchant-quotes/{did}/confirm` | 明确确认询价 |
+| `GET /cases/{id}/merchant-quotes/{did}` | 只读持久化询价状态 |
+| `POST /cases/{id}/merchant-quotes/{did}/track` | 原 ID / endpoint 的只读商家追踪 |
 
-## 6. 完整开发版本的剩余实现与验收门槛
+14 个 MCP 工具对应同一服务：`prepare_sourcing_draft`、`edit_sourcing_draft`、`create_sourcing_case`、`update_sourcing_case`、`get_sourcing_case`、`get_sourcing_state`、`discover_merchant_agents`、`preview_merchant_qualification`、`confirm_merchant_qualification`、`get_merchant_qualification`、`preview_merchant_quote`、`request_merchant_quote`、`get_merchant_quote`、`track_merchant_quote`。
 
-不新增仓库、不另起基础平台、不重复已有 Case/RFQ/Quote。下面是同一候选分支的必要整合工作；不得把此清单写成已完成代码。
+运营界面保留 `/ops/...`。Merchant 模式的审批只批准候选，不在审批请求里发送 RFQ。未经发布的报价金额不会通过 MCP 或私有 Case 接口泄漏给买家；过期、旧版本、冲突和失效报价不能被错误发布。
 
-- [ ] **身份与授权接线**：复用 V2 `party`、`network_relationship`、`authorization_agreement`、`party_contact_permission`、`agent_mandate`；从可信会话映射 buyer_org/project，校验合作关系、渠道、精确 scope、有效期、撤销、数量/商家限制与数据分享约束。所有外发路径与重试均重新检查授权；明确绑定确认的 Case/RFQ 版本、规范化载荷、商家身份/endpoint 和数量。
-- [ ] **唯一 Merchant Agent Connector**：从 [PR #1 的协议](https://github.com/magicy565-web/buyermcp/blob/2efebe400087e10ef4bb5f9b8eb9a380fc42ee43/sourcing_mvp/MERCHANT_AGENT_PROTOCOL.md) 及测试提取 `qualify`、`request_quote`、`get_quote`，保留 HTTPS/DNS/TLS 安全、无重定向、请求身份、超时与幂等。商家必须来自授权私域网络；实时能力证据决定资格；不使用无证据的关键词结果发起采购。
-- [ ] **同一持久化与执行路径**：资格、固定 endpoint 绑定、授权快照、请求 ID、待核对送达、版本化报价、审计事件均关联原 project/RFQ/dispatch/quote；在事务内记录待执行动作，外部调用不得持有数据库锁；通过可恢复执行处理未知送达，旧版本报价或冲突不可覆盖；保持现有 Site 读取合约和报价审核边界。
-- [ ] **统一接口**：在同一 PostgreSQL 服务上提供 Buyer Agent 所需的 Case、授权、发现、询价和追踪工具；只保留薄 MCP adapter，不另建 Case 库或 Agent 宿主；复用现有 Buyer Site PR #30，验证刷新、会话隔离、多轮澄清、错误提示和报价回读。
-- [ ] **整合回归**：在隔离 PostgreSQL 运行现有 `tests_pg` 和新增授权/并发/版本/重试/失效/网络安全/商家协议测试；在真实 MCP 客户端和 Buyer Site 中通过测试商家完整走通，记录固定 commit、命令、原始输出；远端 CI 恢复后必须通过。核实任何旧 SQLite 数据迁移方案后才考虑存量迁移。
-- [ ] **授权真实商家验收**：一个经授权的真实买家 Case、一个经授权且有实际业务 backend 的商家，至少一轮需求澄清、明确确认、同一 ID 的询价、真实有效报价、原面板回读及审计；模型或 fixture 报价不得作为商业证据。未完成前不可标记发布、上线或商业闭环。
+## 6. 失败恢复与执行语义
 
-买家授权不包含自动下单、签约、付款、泄露最大预算或未经许可分享品牌文件；不允许默认自动谈判。P0/P1 以一个真实采购闭环为目标，不增加开放网络或通用平台建设。
+- **重复确认**：返回同一资格或 dispatch 状态。并发调用不能创建第二份采购 Case 或重复派发。
+- **未知送达**：保留 `sending` / `delivery_unknown`，不猜测“未发送”。询价可在授权仍有效时用 `get_quote` 核对。确认 `not_found` 后，才允许买家再次明确确认同一 ID。
+- **能力核实未知**：该协议没有独立的资格结果查询操作；已经尝试发送的资格记录不自动重发，需要运营核对商家日志。不会由此生成匹配证据。
+- **新报价版本**：只接受更高 revision；较旧版本忽略。同 revision 不同内容会隔离该 dispatch，保留原始记录并阻止对买家发布，直到后续有效 revision 解决。
+- **新需求版本**：未知送达先核对；已知的历史请求保留冻结载荷，新版本重新资格核实、审批和明确确认。应用与数据库同时保护版本化报价条款。
+- **撤销或失效**：下一次外发前再次检查，返回时再次检查。撤销期间到达的响应被隔离；已实际传输的请求无法被“撤回”。
+- **恢复进程**：读取持久化状态即可继续。跟踪 lease 防止旧轮询结果覆盖新执行；不会在进程重启时自动批量发送采购请求。
 
-## 7. 验证历史与发布纪律
+旧邮件 outbox、门户和签名回调保留本地兼容测试路径。真实 Resend 发送明确关闭；邮件不会成为未授权或失败商家 RPC 的自动备用渠道。
 
-| 证据 | 已知范围 |
-| --- | --- |
-| [PR #2](https://github.com/magicy565-web/buyermcp/pull/2) | 报告其原提交在真实本地 PostgreSQL 上 21 项测试通过；与 Site PR #30 的 Chromium 联调为测试环境、邮件捕获；未验证真实 Resend/Neon/Vercel Cron |
-| [PR #1](https://github.com/magicy565-web/buyermcp/pull/1) | 报告 51 项离线测试通过，属于独立 SQLite 分支；远端 CI 未启动测试，不能作为 V2 集成测试结果 |
-| [V2 domain tests](tests_pg/test_private_network.py) | 专项测试源码存在；本次 README 整合没有重新运行整个候选版本 |
-| [CI run 46237186676](https://github.com/magicy565-web/buyermcp/actions/runs/46237186676) | PR #1 记录账单锁定导致远端作业未启动；不能宣称 CI 已通过 |
+## 7. 测试、构建与验收
 
-本次更新统一文档与开发规则，不改变运行代码、数据库或线上状态。完整开发版须完成第 6 节的整合与离线验收；真实商家测试是独立商业验收门槛。保持 `main` 不变直至审查与测试通过；原分支和 PR 保留证据，不整体合并两条分叉路线，不强推或删除历史。
+```bash
+python -m pytest tests_pg -q
+python -m build --wheel
+```
 
-## 8. 文档与贡献入口
+默认测试使用 `pgserver` 提供的真实 PostgreSQL 临时集群，仅监听 loopback TCP，结束后停止并清理。也可设置 `TEST_DATABASE_URL` 使用独立、可丢弃的测试库。**测试会 TRUNCATE CASCADE，不能指向生产或共享业务库。** CI 使用独立 PostgreSQL service。
 
-- 当前：[PostgreSQL core](docs/AGENT_CORE.md) · [Private supply network](docs/PRIVATE_SUPPLY_NETWORK_V2.md) · [Agent development rules](AGENTS.md)。
-- 历史：`PRODUCT_VISION.md`、`ROADMAP.md`、`LONGTERM_ROADMAP.md`、`ARCHITECTURE_*`、`INSTALL.md`、`DEVELOPMENT.md`、`TESTING_GUIDE.md`、旧交付报告和 [SQLite prototype](sourcing_mvp/README.md) 保存历史；其中旧版本状态、启动命令或下一步不覆盖本 README。
-- 每次开发先读取远端全部分支与现有 PR，核对当前基线和相同功能，更新本 README 的能力/验收状态与实际证据。只有整合版本进入主分支后再改变开发线，避免多条主线同时推进。
+回归覆盖既有 Site/运营流程、授权与撤销、精确 endpoint、并发与 quota、未知送达恢复、RFQ 修订、报价不可变性、多报价、版本冲突、审核发布、严格 MCP 参数以及真实 MCP 子进程的完整询价。商家 HTTP 测试使用明确的 fixture backend；HTTPS/DNS/TLS transport 单独测试。
+
+实际执行环境、最终数量、打包检查和远端 CI 状态记录在 [开发验收记录](docs/ACCEPTANCE.md)。旧分支曾通过的测试不会被计入本版。新增 workflow 不代表远端已经执行成功。
+
+### 真实接入前需要的运营材料
+
+本版本的本地开发闭环可复现。真实上线仍需要运营方提供经过授权的商家 backend、实际凭据、合法有效的关系与买家委托，并在现有 Buyer Site 部署中验收。当前没有执行生产迁移、部署、真实商家联调、真实订单、付款或商业报价验收。既有 Buyer Site UI 的按钮和状态展示也需要在实际部署版本中验收；本仓库已验证其服务端 HTTP 合约及回读链路。
+
+## 8. 开发来源和文档
+
+本开发线继承 `feat/public-site-agent-api` → `feat/postgres-core` → `feat/private-supply-network-agent-v2`，并选择性移植 [PR #1](https://github.com/magicy565-web/buyermcp/pull/1) 的商家协议资产。[PR #2](https://github.com/magicy565-web/buyermcp/pull/2) 保留 PostgreSQL 原始开发记录。
+
+当前文档：
+
+- [运营与双方授权配置](docs/OPERATOR_SETUP.md)
+- [Buyer Site / MCP 接口](docs/BUYER_AGENT_API.md)
+- [商家能力确认](docs/MERCHANT_QUALIFICATION.md)
+- [商家 RPC 协议](docs/MERCHANT_AGENT_PROTOCOL.md)
+- [商家适配器](sourcing_mcp/merchant_adapter/README.md)
+- [开发验收记录](docs/ACCEPTANCE.md)
+- [开发规则](AGENTS.md)
+
+`PRODUCT_VISION.md`、`ROADMAP.md`、`LONGTERM_ROADMAP.md`、`ARCHITECTURE_*`、旧 `INSTALL.md` / `DEVELOPMENT.md` / `TESTING_GUIDE.md` 和旧交付报告保存历史背景，不覆盖本 README 的状态、启动命令或下一步。
 
 License: Proprietary.

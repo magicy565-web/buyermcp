@@ -5,15 +5,30 @@ Admin commands (run with DATABASE_URL set):
   python -m sourcing_mcp.cli rotate-site-token <slug>
   python -m sourcing_mcp.cli create-ops-user <email> "<name>" [--admin]      (password read from OPS_PASSWORD or prompt)
   python -m sourcing_mcp.cli import-suppliers <file.csv>
+  python -m sourcing_mcp.cli create-network <operator-reviewed.json>
+  python -m sourcing_mcp.cli enroll-merchant <operator-reviewed.json>
+  python -m sourcing_mcp.cli verify-buyer-contact <operator-reviewed.json>
+  python -m sourcing_mcp.cli authorize-case <operator-reviewed.json>
+  python -m sourcing_mcp.cli revoke-case-mandate <operator-reviewed.json>
 Secrets are printed once and never stored in plain text, except the webhook secret the core needs to sign pushes.
 """
 import argparse
 import getpass
+import json
 import os
 import sys
 from pathlib import Path
 
-from .core import db, security, suppliers
+from .core import db, security, suppliers, network_admin
+from .core.events import AgentError
+
+NETWORK_COMMANDS = {
+    "create-network": network_admin.create_network,
+    "enroll-merchant": network_admin.enroll_merchant,
+    "verify-buyer-contact": network_admin.verify_buyer_contact,
+    "authorize-case": network_admin.authorize_case,
+    "revoke-case-mandate": network_admin.revoke_case_mandate,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -32,11 +47,33 @@ def main(argv: list[str] | None = None) -> int:
     user.add_argument("--admin", action="store_true")
     imported = commands.add_parser("import-suppliers")
     imported.add_argument("file")
+    for name in NETWORK_COMMANDS:
+        command = commands.add_parser(name, help="Record an operator-reviewed network/authorization JSON file")
+        command.add_argument("file")
+        command.add_argument("--actor", required=True, help="Auditable operator identity, for example desk@example.test")
     args = parser.parse_args(argv)
 
     if args.command == "migrate":
         print("Applied:", ", ".join(db.migrate()) or "nothing new")
         return 0
+    if args.command in NETWORK_COMMANDS:
+        try:
+            data_file = Path(args.file)
+            if data_file.stat().st_size > 65536:
+                raise AgentError(422, "PROVISIONING_TOO_LARGE", "The operator input must not exceed 64 KiB.")
+            data = json.loads(data_file.read_text(encoding="utf-8"))
+            if not args.actor.strip() or len(args.actor) > 200:
+                raise AgentError(422, "INVALID_OPERATOR", "Provide a bounded operator identity for the audit trail.")
+            with db.connect() as conn, conn.cursor() as cur:
+                result = NETWORK_COMMANDS[args.command](cur, data, args.actor.strip())
+            print(json.dumps(result, ensure_ascii=False))
+            return 0
+        except (OSError, UnicodeError, json.JSONDecodeError):
+            print("Could not read a valid UTF-8 operator JSON file.", file=sys.stderr)
+            return 1
+        except AgentError as exc:
+            print(f"{exc.code}: {exc.message}", file=sys.stderr)
+            return 1
     with db.connect() as conn, conn.cursor() as cur:
         if args.command == "create-site":
             token, secret = security.new_token(), security.new_token()

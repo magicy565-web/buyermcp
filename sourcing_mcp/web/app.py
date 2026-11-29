@@ -18,6 +18,9 @@ from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
 
 from ..core import cases, db, notify, outreach, portal, security, settings
+from ..buyer_agent import BuyerAgent, Caller
+from ..buyer_agent.models import CaseFields, CaseUpdateBody, ConfirmationBody, QualificationPreviewBody, QuotePreviewBody
+from ..buyer_agent.tools import invoke_tool
 from ..core.events import AgentError
 
 TEMPLATES = Jinja2Templates(directory=str(Path(__file__).parent / "templates"))
@@ -48,23 +51,18 @@ class ChatIn(BaseModel):
     product_context: Optional[ProductContext] = None
 
 
-class FieldsIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quantity: Optional[float] = Field(None, gt=0, le=1_000_000_000)
-    unit: Optional[str] = Field(None, max_length=10)
-    application: Optional[str] = Field(None, max_length=200)
-    destination: Optional[str] = Field(None, max_length=120)
-    sample_request: Optional[bool] = None
+class FieldsIn(CaseFields):
+    pass
 
 
 class DraftEdit(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     revision: int = Field(ge=1)
     fields: FieldsIn
 
 
 class ConfirmIn(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
     revision: int = Field(ge=1)
 
 
@@ -86,7 +84,9 @@ def agent_router() -> APIRouter:
     def create_session(site_slug: str, body: SessionIn, authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None)):
         with db.connect() as conn, conn.cursor() as cur:
             site = _site(cur, site_slug, authorization, x_buyersite_site)
-            return {"session_id": cases.create_session(cur, site, body.page_url, body.locale)}
+            session_id = cases.create_session(cur, site, body.page_url, body.locale)
+            session = cases.get_session(cur, site, session_id)
+            return {"session_id": session_id, "expires_at": cases.iso(session["expires_at"])}
 
     @router.post("/chat")
     def chat(site_slug: str, body: ChatIn, authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
@@ -127,6 +127,77 @@ def agent_router() -> APIRouter:
         with db.connect() as conn, conn.cursor() as cur:
             session = cases.get_session(cur, _site(cur, site_slug, authorization, x_buyersite_site), x_visitor_session)
             return {"case": cases.session_case(cur, session, case_id)}
+
+    def invoke(site_slug, authorization, site_header, session_id, name, data):
+        agent = BuyerAgent(Caller(site_slug, _bearer(authorization), session_id or "", site_header or ""))
+        try:
+            return invoke_tool(agent, name, data)
+        except ValueError as error:
+            raise AgentError(422, "INVALID_ARGUMENTS", str(error)) from error
+
+    @router.patch("/cases/{case_id}")
+    def update_case(site_slug: str, case_id: str, body: CaseUpdateBody,
+                    authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                    x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "update_sourcing_case", {"case_id": case_id, **body.model_dump(exclude_none=True)})
+
+    @router.get("/cases/{case_id}/merchant-agents")
+    def merchant_agents(site_slug: str, case_id: str, mandate_id: str,
+                        authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                        x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "discover_merchant_agents", {"case_id": case_id, "mandate_id": mandate_id})
+
+    @router.post("/cases/{case_id}/merchant-qualifications/preview")
+    def qualification_preview(site_slug: str, case_id: str, body: QualificationPreviewBody,
+                              authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                              x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "preview_merchant_qualification", {"case_id": case_id, **body.model_dump()})
+
+    @router.post("/cases/{case_id}/merchant-qualifications/{qualification_id}/confirm")
+    def qualification_confirm(site_slug: str, case_id: str, qualification_id: str, body: ConfirmationBody,
+                              authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                              x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "confirm_merchant_qualification", {"case_id": case_id, "qualification_id": qualification_id,
+                                                         **body.model_dump()})
+
+    @router.get("/cases/{case_id}/merchant-qualifications/{qualification_id}")
+    def qualification_get(site_slug: str, case_id: str, qualification_id: str,
+                          authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                          x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "get_merchant_qualification", {"case_id": case_id, "qualification_id": qualification_id})
+
+    @router.post("/cases/{case_id}/merchant-quotes/preview")
+    def quote_preview(site_slug: str, case_id: str, body: QuotePreviewBody,
+                      authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                      x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "preview_merchant_quote", {"case_id": case_id, **body.model_dump()})
+
+    @router.post("/cases/{case_id}/merchant-quotes/{dispatch_id}/confirm")
+    def quote_confirm(site_slug: str, case_id: str, dispatch_id: str, body: ConfirmationBody,
+                      authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                      x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "request_merchant_quote", {"case_id": case_id, "dispatch_id": dispatch_id, **body.model_dump()})
+
+    @router.get("/cases/{case_id}/merchant-quotes/{dispatch_id}")
+    def quote_get(site_slug: str, case_id: str, dispatch_id: str,
+                  authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                  x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "get_merchant_quote", {"case_id": case_id, "dispatch_id": dispatch_id})
+
+    @router.post("/cases/{case_id}/merchant-quotes/{dispatch_id}/track")
+    def quote_track(site_slug: str, case_id: str, dispatch_id: str,
+                    authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
+                    x_visitor_session: Optional[str] = Header(None)):
+        return invoke(site_slug, authorization, x_buyersite_site, x_visitor_session,
+                      "track_merchant_quote", {"case_id": case_id, "dispatch_id": dispatch_id})
 
     return router
 
@@ -180,7 +251,8 @@ def hooks_router() -> APIRouter:
         with db.connect() as conn, conn.cursor() as cur:
             return {"result": outreach.handle_provider_event(cur, payload)}
 
-    @router.api_route("/cron/tick", methods=["GET", "POST"])
+    @router.get("/cron/tick", operation_id="run_sourcing_cron_get")
+    @router.post("/cron/tick", operation_id="run_sourcing_cron_post")
     def tick(request: Request, authorization: str = Header("")):
         secret = settings.env("CRON_SECRET")
         if len(secret) < 16 or not hmac.compare_digest(_bearer(authorization), secret):
@@ -195,11 +267,11 @@ def hooks_router() -> APIRouter:
         return {"reminders": reminders, "expired": expired, "outbox": sent, "notifications": pushed}
 
     @router.get("/health")
-    def health():
+    def health(request: Request):
         with db.connect() as conn, conn.cursor() as cur:
             cur.execute("SELECT count(*) AS pending FROM outbox_email WHERE status = 'pending'")
             pending = cur.fetchone()["pending"]
-        return {"ok": True, "database": "ok", "email": "configured" if settings.env("RESEND_API_KEY") else "not_configured",
+        return {"ok": True, "database": "ok", "email": "capture_only" if isinstance(request.app.state.transport, (outreach.MemoryTransport, outreach.FileTransport)) else "disabled",
                 "outbox_pending": pending}
 
     return router
@@ -208,7 +280,7 @@ def hooks_router() -> APIRouter:
 def create_app(transport=None, post=None) -> FastAPI:
     from .ops import ops_router
 
-    app = FastAPI(title="Buyer agent core", version="1.0.0", docs_url=None if settings.production() else "/docs")
+    app = FastAPI(title="BuyerMCP Agentic Sourcing", version="2.0.0.dev0", docs_url=None if settings.production() else "/docs")
     app.state.transport = transport if transport is not None else outreach.default_transport()
     app.state.post = post
 

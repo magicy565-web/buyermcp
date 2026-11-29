@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ..core import cases, db, outreach, portal, security, settings, suppliers
+from ..core import cases, db, merchant_sourcing, outreach, portal, security, settings, suppliers
 from ..core.events import AgentError
 from .app import TEMPLATES
 
@@ -108,6 +108,8 @@ def ops_router() -> APIRouter:
             if not operator:
                 return _login_redirect()
             preview = outreach.approval_preview(cur, project_id)
+            cur.execute("SELECT EXISTS(SELECT 1 FROM merchant_qualification WHERE project_id=%s) AS active", (project_id,))
+            merchant_mode = preview["buyer_view"]["outreach"] == "merchant_agent" or cur.fetchone()["active"]
             cur.execute("""SELECT d.*, coalesce(s.name_en, s.legal_name_zh) AS supplier FROM rfq_dispatch d JOIN supplier s ON s.id = d.supplier_id
                            WHERE d.rfq_id = %s ORDER BY d.created_at""", (preview["rfq"]["rfq_id"],))
             dispatches = cur.fetchall()
@@ -124,9 +126,15 @@ def ops_router() -> APIRouter:
                                   EXISTS (SELECT 1 FROM supplier_contact c WHERE c.supplier_id = s.id AND c.email IS NOT NULL) AS has_email
                            FROM supplier s WHERE s.status = 'active' ORDER BY name""")
             all_suppliers = cur.fetchall()
+            if merchant_mode:
+                cur.execute("""SELECT DISTINCT supplier_id FROM merchant_qualification
+                               WHERE project_id=%s AND rfq_version=%s AND state='match'""",
+                            (project_id, preview["buyer_view"]["version"]))
+                eligible = {row["supplier_id"] for row in cur.fetchall()}
+                all_suppliers = [row for row in all_suppliers if row["id"] in eligible]
         return TEMPLATES.TemplateResponse(request, "ops_case.html", {
             "operator": operator, "p": preview, "dispatches": dispatches, "quotes": quotes, "messages": messages,
-            "events": events, "suppliers": all_suppliers, "error": error,
+            "events": events, "suppliers": all_suppliers, "error": error, "merchant_mode": merchant_mode,
             "proposed": {str(s) for s in (preview["approval"]["supplier_ids"] or [])}})
 
     @router.post("/cases/{project_id}/approve")
@@ -138,14 +146,23 @@ def ops_router() -> APIRouter:
                 if not operator:
                     return _login_redirect()
                 _check_post(request, operator, form)
-                outreach.approve(cur, project_id, operator["email"], [str(v) for v in form.getlist("supplier_ids")],
-                                 str(form.get("subject", "")).strip()[:300], str(form.get("body", ""))[:10_000])
+                cur.execute("""SELECT sourcing_mode,EXISTS(SELECT 1 FROM merchant_qualification q
+                               WHERE q.project_id=p.id) AS has_qualification FROM project p WHERE id=%s""", (project_id,))
+                project = cur.fetchone()
+                merchant_mode = project and (project["sourcing_mode"] == "merchant_agent" or project["has_qualification"])
+                selected = [str(v) for v in form.getlist("supplier_ids")]
+                if merchant_mode:
+                    merchant_sourcing.approve(cur, project_id, operator["email"], selected)
+                else:
+                    outreach.approve(cur, project_id, operator["email"], selected,
+                                     str(form.get("subject", "")).strip()[:300], str(form.get("body", ""))[:10_000])
         except AgentError as error:
             if error.status in (409, 422):
                 return case_detail(request, project_id, error.message)
             raise
-        with db.connect() as conn:
-            outreach.process_outbox(conn, request.app.state.transport)
+        if not merchant_mode:
+            with db.connect() as conn:
+                outreach.process_outbox(conn, request.app.state.transport)
         return RedirectResponse(f"/ops/cases/{project_id}", status_code=303)
 
     @router.post("/cases/{project_id}/reject")

@@ -6,8 +6,6 @@ import re
 from datetime import datetime, timedelta
 from typing import Optional, Protocol
 
-import httpx
-
 from . import notify, security, settings
 from .cases import case_view, now
 from .events import AgentError, record
@@ -26,13 +24,10 @@ class ResendTransport:
         self.api_key = api_key
 
     def send(self, *, message_id: str, to: str, reply_to: str, subject: str, text: str) -> str:
-        response = httpx.post(
-            "https://api.resend.com/emails", timeout=15,
-            headers={"Authorization": "Bearer " + self.api_key, "Idempotency-Key": message_id},
-            json={"from": settings.outreach_from(), "to": [to], "reply_to": reply_to, "subject": subject, "text": text},
-        )
-        response.raise_for_status()
-        return response.json()["id"]
+        # The legacy email route does not enforce V2 mandates/partner grants yet.
+        # It must not become an automatic fallback from merchant qualification.
+        raise AgentError(503, "LEGACY_EMAIL_DISABLED", "Live email is disabled until V2 authorization is integrated.")
+
 
 
 class MemoryTransport:
@@ -58,9 +53,7 @@ class FileTransport:
 
 
 def default_transport() -> Optional[Transport]:
-    key = settings.env("RESEND_API_KEY")
-    if key:
-        return ResendTransport(key)
+    # Preserve local capture only. Credentials alone cannot enable real egress.
     capture = settings.env("EMAIL_CAPTURE_FILE")
     return FileTransport(capture) if capture and not settings.production() else None
 
@@ -123,6 +116,12 @@ def _contact_email(cur, supplier_id) -> Optional[str]:
 
 
 def approve(cur, project_id, operator: str, supplier_ids: list[str], subject: str, body: str) -> int:
+    cur.execute("""SELECT 1 FROM project p WHERE p.id=%s AND (p.sourcing_mode='merchant_agent'
+                   OR EXISTS(SELECT 1 FROM merchant_qualification q WHERE q.project_id=p.id))""", (project_id,))
+    if cur.fetchone():
+        raise AgentError(409, "MERCHANT_CHANNEL_REQUIRED", "Use the reviewed merchant Agent workflow for this case.")
+    if settings.production():
+        raise AgentError(503, "LEGACY_EMAIL_DISABLED", "Live email is disabled until V2 authorization is integrated.")
     preview = approval_preview(cur, project_id)
     rfq, approval = preview["rfq"], preview["approval"]
     if rfq["status"] != "pending_approval" or approval["decision"] != "pending":
@@ -186,6 +185,8 @@ def _redact(text: str) -> str:
 
 
 def process_outbox(conn, transport: Optional[Transport], limit: int = 20) -> dict:
+    if settings.production() or (transport is not None and not isinstance(transport, (MemoryTransport, FileTransport))):
+        transport = None
     if transport is None:
         with conn.cursor() as cur:
             cur.execute("SELECT count(*) AS n FROM outbox_email WHERE status = 'pending'")
