@@ -1,0 +1,47 @@
+{% extends "ops_base.html" %}
+{% block title %}Queue · Sourcing desk{% endblock %}
+{% block main %}
+<h1>Queue</h1>
+{% if not transport %}<p class="note">Email sending is not connected (RESEND_API_KEY). Approved requests wait in the outbox: {{ outbox }} pending.</p>{% endif %}
+
+<h2>Waiting for approval ({{ pending|length }})</h2>
+{% if pending %}
+<table>
+  <thead><tr><th>Request</th><th>Quantity and destination</th><th>Proposed suppliers</th><th>Site</th><th>Received</th></tr></thead>
+  <tbody>
+  {% for p in pending %}
+    <tr>
+      <td><a href="/ops/cases/{{ p.id }}">{{ p.title }}</a></td>
+      <td>{{ '%g'|format(p.requirements.quantity) }} {{ p.requirements.unit }} · {{ p.requirements.destination }}</td>
+      <td>{% if p.supplier_ids %}{{ p.supplier_ids|length }}{% else %}<span class="bad">No match: source manually</span>{% endif %}</td>
+      <td>{{ p.site or '—' }}</td>
+      <td class="muted">{{ p.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">Nothing waiting.</p>{% endif %}
+
+<h2>Quotes to check and release ({{ quotes|length }})</h2>
+{% if quotes %}
+<table>
+  <thead><tr><th>Request</th><th>Supplier</th><th>Currency</th><th>Submitted</th></tr></thead>
+  <tbody>{% for q in quotes %}<tr><td><a href="/ops/cases/{{ q.project_id }}">{{ q.title }}</a></td><td>{{ q.supplier }}</td><td>{{ q.currency }}</td><td class="muted">{{ q.submitted_at.strftime('%Y-%m-%d %H:%M') }}</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">No unreleased quotes.</p>{% endif %}
+
+<h2>Unmatched replies ({{ inbound|length }})</h2>
+{% if inbound %}
+<table>
+  <thead><tr><th>From</th><th>Subject</th><th>Received</th><th></th></tr></thead>
+  <tbody>{% for m in inbound %}<tr><td>{{ m.from_address }}</td><td>{{ m.subject }}</td><td class="muted">{{ m.received_at.strftime('%Y-%m-%d %H:%M') }}</td>
+    <td><form method="post" action="/ops/inbound/{{ m.id }}/ignore"><input type="hidden" name="csrf" value="{{ operator.csrf }}"><button class="secondary">Ignore</button></form></td></tr>{% endfor %}</tbody>
+</table>
+{% else %}<p class="muted">None.</p>{% endif %}
+
+<h2>Failed sends ({{ failed|length }})</h2>
+{% if failed %}
+<table><thead><tr><th>Request</th><th>Supplier</th><th>Reason</th></tr></thead>
+<tbody>{% for d in failed %}<tr><td><a href="/ops/cases/{{ d.project_id }}">{{ d.title }}</a></td><td>{{ d.supplier }}</td><td class="bad">{{ d.failure_reason }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">None.</p>{% endif %}
+{% endblock %}

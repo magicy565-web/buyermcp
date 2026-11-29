@@ -57,7 +57,7 @@ async def create_quote_request(args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"Supplier not found: {supplier_id}")
 
     # 生产环境拒绝测试供应商
-    if supplier.get("is_test_data", False):
+    if supplier.get("is_test_data", False) and os.environ.get("ALLOW_SYNTHETIC_SUPPLIERS") != "1":
         raise ValueError("Cannot create quote request for test supplier in production")
 
     if not supplier.get("active", True):

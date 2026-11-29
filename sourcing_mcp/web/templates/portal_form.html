@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Quotation · 报价{% endblock %}
+{% block header %}<header class="bar"><strong>Quotation request · 报价请求</strong></header>{% endblock %}
+{% block main %}
+<div style="max-width:40rem">
+  <h1>{{ row.part_name }}</h1>
+  <dl class="kv">
+    <dt>Quantity 数量</dt><dd>{{ row.quantity|num }} {{ row.quantity_unit }}</dd>
+    <dt>Deliver to 交付地</dt><dd>{{ row.delivery_city or '—' }}</dd>
+    {% if row.notes_original %}<dt>Use 用途</dt><dd>{{ row.notes_original }}</dd>{% endif %}
+    {% if row.item_notes %}<dt>Please confirm 请确认</dt><dd>{{ row.item_notes }}</dd>{% endif %}
+    <dt>For 报价方</dt><dd>{{ row.supplier_name }}</dd>
+    <dt>Link valid until 链接有效期</dt><dd>{{ row.link_expires_at.strftime('%Y-%m-%d') }}</dd>
+  </dl>
+  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  <form method="post">
+    <label for="unit_price">Unit price 单价 (per {{ row.quantity_unit }})</label>
+    <input id="unit_price" name="unit_price" type="text" inputmode="decimal" required value="{{ form.unit_price or '' }}">
+    <label for="currency">Currency 币种</label>
+    <select id="currency" name="currency" required>{% for c in currencies %}<option {% if form.currency == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select>
+    <label class="inline"><input type="checkbox" name="tax_included" value="yes" {% if form.tax_included == 'yes' %}checked{% endif %}> Price includes tax 含税</label>
+    <label for="tax_rate">Tax rate % 税率（含税时填写）</label>
+    <input id="tax_rate" name="tax_rate" type="text" inputmode="decimal" value="{{ form.tax_rate or '' }}">
+    <label for="moq">Minimum order 起订量 ({{ row.quantity_unit }})</label>
+    <input id="moq" name="moq" type="text" inputmode="decimal" required value="{{ form.moq or '' }}">
+    <label for="lead_time_days">Lead time in days 交期（天）</label>
+    <input id="lead_time_days" name="lead_time_days" type="number" min="1" max="3650" required value="{{ form.lead_time_days or '' }}">
+    <label for="incoterm">Trade term 贸易条款</label>
+    <select id="incoterm" name="incoterm" required>{% for t in incoterms %}<option {% if (form.incoterm or 'FOB') == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+    <label for="valid_until">Offer valid until 报价有效期</label>
+    <input id="valid_until" name="valid_until" type="date" required value="{{ form.valid_until or '' }}">
+    <label for="payment_terms">Payment terms 付款条件</label>
+    <input id="payment_terms" name="payment_terms" type="text" maxlength="300" value="{{ form.payment_terms or '' }}">
+    <label for="note">Notes, sample terms or specification differences 备注</label>
+    <textarea id="note" name="note" maxlength="2000" rows="4">{{ form.note or '' }}</textarea>
+    <label for="quoted_by_name">Your name 报价人</label>
+    <input id="quoted_by_name" name="quoted_by_name" type="text" maxlength="200" required value="{{ form.quoted_by_name or '' }}">
+    <p><button type="submit">Submit quotation 提交报价</button></p>
+    <p class="muted">You can submit again to update your offer; the newest version replaces the earlier one. 可重复提交以更新报价。</p>
+  </form>
+</div>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block header %}
+<header class="bar">
+  <strong>Sourcing desk · operations</strong>
+  {% if operator %}
+  <nav aria-label="Console">
+    <a href="/ops">Queue</a>
+    <a href="/ops/suppliers">Suppliers</a>
+    <span class="muted" style="color:#c8c6bc">{{ operator.name }}</span>
+    <form method="post" action="/ops/logout"><input type="hidden" name="csrf" value="{{ operator.csrf }}"><button class="secondary" style="color:#f4f2ec;border-color:#f4f2ec">Sign out</button></form>
+  </nav>
+  {% endif %}
+</header>
+{% endblock %}

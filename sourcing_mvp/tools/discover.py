@@ -145,6 +145,10 @@ def _extract_keywords(description: str) -> list[str]:
         keywords.append("container")
     if "packaging" in description_lower or "box" in description_lower:
         keywords.append("packaging")
+    if any(word in description_lower for word in (
+        "fabric", "wool", "textile", "cotton", "linen", "silk", "upholstery", "yarn",
+    )):
+        keywords.append("textile")
 
     return keywords
 
@@ -157,6 +161,7 @@ def _map_to_categories(keywords: list[str]) -> list[str]:
         "electronic": ["electronics", "portable_electronics"],
         "container": ["packaging", "containers"],
         "packaging": ["packaging", "printing"],
+        "textile": ["textiles", "fabrics", "upholstery"],
     }
 
     categories = set()
@@ -186,7 +191,7 @@ def _score_supplier(
     category_match = False
     for category in supplier["categories"]:
         if category in product_lower or any(
-            keyword in category for keyword in ["coffee", "appliance", "electronic"]
+            keyword in category for keyword in ["coffee", "appliance", "electronic", "textile", "fabric"]
         ):
             category_match = True
             reasons.append(f"Specializes in {category.replace('_', ' ')}")
