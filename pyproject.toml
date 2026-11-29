@@ -3,11 +3,11 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sourcing-mcp"
-version = "0.1.0"
-description = "Verified Procurement Infrastructure - MCP Server for AI-driven sourcing"
+name = "buyermcp"
+version = "2.0.0.dev0"
+description = "Agentic sourcing over one PostgreSQL Case, authorization and quote core"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "Proprietary"}
 authors = [
     {name = "Sourcing MCP Team"}
@@ -16,50 +16,57 @@ keywords = ["mcp", "procurement", "sourcing", "rfq", "supplier"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 
 dependencies = [
-    "mcp>=0.9.0",
-    "psycopg[binary]>=3.1.0",
-    "pydantic>=2.0.0",
-    "python-dotenv>=1.0.0",
-    "httpx>=0.27.0",
+    "mcp>=1.30,<2",
+    "fastapi>=0.115,<1",
+    "psycopg[binary]>=3.2,<4",
+    "pydantic>=2.7,<3",
+    "httpx>=0.27,<1",
+    "jinja2>=3.1,<4",
+    "python-multipart>=0.0.9,<1",
+    "uvicorn>=0.30,<1",
 ]
+
+[project.scripts]
+buyermcp = "sourcing_mcp.cli:main"
+buyermcp-agent = "sourcing_mcp.buyer_agent.server:main"
+buyermcp-merchant = "sourcing_mcp.merchant_adapter.__main__:main"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
-    "pytest-asyncio>=0.23.0",
-    "black>=24.0.0",
-    "ruff>=0.3.0",
-    "mypy>=1.9.0",
+    "pytest>=8,<10",
+    "pgserver>=0.1.4,<0.2",
+    "build>=1.2,<2",
 ]
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["sourcing_mcp*"]
 
+[tool.setuptools.package-data]
+sourcing_mcp = ["migrations/*.sql", "web/templates/*.html", "merchant_adapter/README.md"]
+
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
 
 [tool.pytest.ini_options]
-asyncio_mode = "auto"
-testpaths = ["tests"]
+testpaths = ["tests_pg"]

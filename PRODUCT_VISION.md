@@ -1,5 +1,7 @@
 # AI Sourcing Partner - 产品愿景
 
+> **历史文档 / historical record.** 当前产品范围、唯一开发主线、启动与验收以 [README.md](README.md) 为准。本文件保留旧版开发证据，不作为当前开发指令。
+
 **定位**: AI Sourcing Partner for Global Buyers  
 **版本**: v0.1-mvp  
 **状态**: 重新聚焦

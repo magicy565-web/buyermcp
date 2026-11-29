@@ -1,0 +1,37 @@
+{% extends "ops_base.html" %}
+{% block title %}Suppliers · Sourcing desk{% endblock %}
+{% block main %}
+<h1>Suppliers</h1>
+{% if message %}<p class="note" role="status">{{ message }}</p>{% endif %}
+<table>
+  <thead><tr><th>Supplier</th><th>Public id</th><th>Categories</th><th>MOQ</th><th>Level</th><th>Email contacts</th><th>Record a check</th></tr></thead>
+  <tbody>
+  {% for s in rows %}
+    <tr>
+      <td>{{ s.name }}{% if s.is_fixture %} <span class="tag">fixture</span>{% endif %}{% if s.status != 'active' %} <span class="tag">{{ s.status }}</span>{% endif %}</td>
+      <td class="muted">{{ s.public_id or '—' }}</td>
+      <td>{{ s.categories|join(', ') or '—' }}</td>
+      <td>{{ ((s.moq_min|num) ~ ' ' ~ (s.moq_unit or '')) if s.moq_min is not none else '—' }}</td>
+      <td>L{{ s.level or 0 }}</td>
+      <td>{{ s.contacts }}</td>
+      <td>
+        <form method="post" action="/ops/suppliers/{{ s.id }}/checks" style="display:flex;flex-wrap:wrap;gap:.4rem">
+          <input type="hidden" name="csrf" value="{{ operator.csrf }}">
+          <select name="check_type" aria-label="Check for {{ s.name }}">{% for c in checks %}<option>{{ c }}</option>{% endfor %}</select>
+          <select name="result" aria-label="Result for {{ s.name }}"><option>pass</option><option>fail</option><option>inconclusive</option></select>
+          <input type="text" name="note" placeholder="Evidence note" aria-label="Note for {{ s.name }}">
+          <button class="secondary">Save</button>
+        </form>
+      </td>
+    </tr>
+  {% else %}<tr><td colspan="7" class="muted">No suppliers yet. Import a CSV below.</td></tr>{% endfor %}
+  </tbody>
+</table>
+<h2>Import or update (CSV)</h2>
+<form method="post" action="/ops/suppliers/import">
+  <input type="hidden" name="csrf" value="{{ operator.csrf }}">
+  <label for="csv">Header row: <code>{{ columns }}</code>. Rows with an existing public_id are updated. Separate lists with “;”.</label>
+  <textarea id="csv" name="csv" rows="8" required></textarea>
+  <p><button type="submit">Import</button></p>
+</form>
+{% endblock %}

@@ -1,5 +1,7 @@
 # Sourcing MVP - AI Sourcing Partner
 
+> **HISTORICAL / 旧版原型。** 当前唯一开发入口见 [根 README](../README.md)。本目录包含旧 SQLite 实现和早期 Site API，以下启动、工具与计划只供历史复现，不用于 V2 正式开发或部署。不要初始化第二套采购数据库。
+
 极简采购助手 MVP 实现。
 
 ## 快速启动
@@ -110,3 +112,23 @@ sourcing_mvp/
 3. 替换测试供应商为真实已验证供应商
 4. 添加买手身份验证和授权
 5. 进行端到端业务测试
+
+## Public-site agent API (`agent_api.py`)
+
+Server-to-server API behind Buyersite's embedded sourcing agent.
+
+```bash
+export BUYERSITE_SOURCING_TOKEN=<16+ chars>   # Bearer token the site Worker sends
+export BUYERMCP_ADMIN_TOKEN=<32+ chars>       # reads quote links for manual forwarding
+export QUOTE_PORTAL_BASE_URL=https://quotes.example.com
+uvicorn sourcing_mvp.agent_api:app --port 8100
+python -m pytest sourcing_mvp/test_agent_api.py -q   # run this file on its own
+```
+
+Optional model refinement: `BUYERMCP_MODEL_BASE_URL`, `BUYERMCP_MODEL_API_KEY`, `BUYERMCP_MODEL_NAME`
+(OpenAI-compatible). Without them, rule-based extraction still drafts requests.
+`ALLOW_SYNTHETIC_SUPPLIERS=1` lets test suppliers receive quote requests; never set it in production.
+
+Flow: `POST /sessions`, `POST /chat` (returns a draft or one blocking question), `PATCH /drafts/{id}`,
+`POST /drafts/{id}/confirm` (needs `Idempotency-Key`; the only place a case is created),
+`GET /cases/{id}`, `GET /state` (refresh recovery). Quote links never leave the admin route.

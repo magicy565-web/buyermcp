@@ -1,0 +1,81 @@
+{% extends "ops_base.html" %}
+{% block title %}{{ p.rfq.title }} · Sourcing desk{% endblock %}
+{% block main %}
+{% set r = p.rfq.requirements %}
+<p><a href="/ops">Back to queue</a></p>
+<h1>{{ p.rfq.title }}</h1>
+<p class="muted">RFQ status <span class="tag">{{ p.rfq.status }}</span> · buyer sees <span class="tag">{{ p.buyer_view.status }}</span> · from {{ p.rfq.source_page_path or 'unknown page' }}</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+
+<div class="grid">
+  <section class="panel" aria-labelledby="req">
+    <h2 id="req" style="margin-top:0;border:0;padding:0">Buyer request</h2>
+    <dl class="kv">
+      <dt>Product</dt><dd>{{ p.item.part_name }}</dd>
+      <dt>Quantity</dt><dd>{{ '%g'|format(r.quantity) }} {{ r.unit }}</dd>
+      <dt>Deliver to</dt><dd>{{ r.destination }}</dd>
+      <dt>Use</dt><dd>{{ r.application or '—' }}</dd>
+      <dt>Samples</dt><dd>{{ 'Asked' if r.sample_request else 'Not asked' }}</dd>
+      <dt>To confirm</dt><dd>{{ p.item.notes_original or '—' }}</dd>
+      <dt>Quote by</dt><dd>{{ p.rfq.quote_deadline.strftime('%Y-%m-%d') }}</dd>
+    </dl>
+  </section>
+  <section class="panel" aria-labelledby="match">
+    <h2 id="match" style="margin-top:0;border:0;padding:0">Why these suppliers</h2>
+    {% if p.approval.match_details %}
+      {% for m in p.approval.match_details %}
+        <p><strong>{{ m.name }}</strong>{% if m.score is defined %} <span class="muted">score {{ m.score }}</span>{% endif %}<br>
+        {% for x in m.reasons %}<span>{{ x }}</span>{% if not loop.last %} · {% endif %}{% endfor %}
+        {% if m.caveats %}<br><span class="muted">{% for x in m.caveats %}{{ x }}{% if not loop.last %} · {% endif %}{% endfor %}</span>{% endif %}</p>
+      {% endfor %}
+    {% else %}<p class="bad">{% if merchant_mode %}No merchant capability evidence yet. Complete an authorized qualification before approval.{% else %}The registry has no match. Choose suppliers manually below or decline.{% endif %}</p>{% endif %}
+  </section>
+</div>
+
+{% if p.rfq.status == 'pending_approval' and p.approval.decision == 'pending' %}
+<h2>{{ 'Approve qualified merchants' if merchant_mode else 'Approve and send' }}</h2>
+{% if merchant_mode %}<p>Approval allows the buyer to review and confirm the exact RFQ disclosure. This approval does not contact the merchant.</p>{% endif %}
+<form method="post" action="/ops/cases/{{ p.rfq.project_id }}/approve">
+  <input type="hidden" name="csrf" value="{{ operator.csrf }}">
+  <fieldset style="border:0;padding:0;margin:0"><legend style="font-weight:600">Suppliers to contact</legend>
+  {% for s in suppliers %}
+    <label class="inline"><input type="checkbox" name="supplier_ids" value="{{ s.id }}" {% if s.id|string in proposed %}checked{% endif %} {% if not merchant_mode and not s.has_email %}disabled{% endif %}>
+      {{ s.name }} <span class="muted">{{ s.categories|join(', ') }}{% if s.is_fixture %} · fixture{% endif %}{% if not merchant_mode and not s.has_email %} · no email contact{% endif %}</span></label>
+  {% endfor %}
+  </fieldset>
+  {% if not merchant_mode %}<label for="subject">Subject</label><input id="subject" name="subject" type="text" value="{{ p.subject }}" required>
+  <label for="body">Email (keep <code>{QUOTE_LINK}</code>; each supplier gets a private link)</label>
+  <textarea id="body" name="body" rows="18" required>{{ p.body }}</textarea>{% endif %}
+  <p><button type="submit">{{ 'Approve merchants' if merchant_mode else 'Approve and send' }}</button></p>
+</form>
+<form method="post" action="/ops/cases/{{ p.rfq.project_id }}/reject">
+  <input type="hidden" name="csrf" value="{{ operator.csrf }}">
+  <label for="reason">Decline: message shown to the buyer</label>
+  <input id="reason" name="reason" type="text" maxlength="500" placeholder="For example: we cannot source this product category yet.">
+  <p><button class="danger" type="submit">Decline request</button></p>
+</form>
+{% endif %}
+
+<h2>Dispatches ({{ dispatches|length }})</h2>
+{% if dispatches %}<table><thead><tr><th>Supplier</th><th>Status</th><th>Sent</th><th>Responded</th><th>Link expires</th></tr></thead>
+<tbody>{% for d in dispatches %}<tr><td>{{ d.supplier }}</td><td><span class="tag">{{ d.merchant_state or d.status }}</span>{% if d.failure_reason %} <span class="bad">{{ d.failure_reason }}</span>{% endif %}</td>
+<td>{{ d.sent_at.strftime('%Y-%m-%d %H:%M') if d.sent_at else '—' }}</td><td>{{ d.responded_at.strftime('%Y-%m-%d %H:%M') if d.responded_at else '—' }}</td><td>{{ d.link_expires_at.strftime('%Y-%m-%d') if d.link_expires_at else '—' }}</td></tr>{% endfor %}</tbody></table>
+{% else %}<p class="muted">Nothing sent yet.</p>{% endif %}
+
+<h2>Quotes ({{ quotes|length }})</h2>
+{% if quotes %}<table><thead><tr><th>Supplier</th><th>Version</th><th>Price</th><th>MOQ</th><th>Lead time</th><th>Term</th><th>Valid until</th><th>Tax</th><th>Quoted by</th><th></th></tr></thead>
+<tbody>{% for q in quotes %}<tr>
+  <td>{{ q.supplier }}</td><td>v{{ q.version }} <span class="tag">{{ q.status }}</span></td><td>{{ q.currency }} {{ q.unit_price|num }}</td><td>{{ q.moq|num }}</td>
+  <td>{{ q.lead_time_days }} days</td><td>{{ q.incoterm }}</td><td>{{ q.valid_until.strftime('%Y-%m-%d') }}</td>
+  <td>{% if q.tax_included is none %}Not specified{% elif q.tax_included %}incl. {{ (q.tax_rate * 100)|round(2) }}%{% else %}excl.{% endif %}</td><td>{{ q.quoted_by_name or 'Not specified' }}</td>
+  <td>{% if q.released_at %}<span class="muted">Released</span>{% elif q.status == 'submitted' %}
+    <form method="post" action="/ops/quotes/{{ q.id }}/release"><input type="hidden" name="csrf" value="{{ operator.csrf }}"><button>Release to buyer</button></form>{% endif %}</td>
+</tr>{% if q.supplier_note_original %}<tr><td></td><td colspan="9" class="muted">Supplier note (unverified): {{ q.supplier_note_original }}</td></tr>{% endif %}{% endfor %}</tbody></table>
+{% else %}<p class="muted">No quotes yet.</p>{% endif %}
+
+<h2>Supplier replies ({{ messages|length }})</h2>
+{% for m in messages %}<p><strong>{{ m.supplier }}</strong> <span class="muted">{{ m.created_at.strftime('%Y-%m-%d %H:%M') }} · unverified text</span></p><pre>{{ m.body_original }}</pre>{% else %}<p class="muted">None.</p>{% endfor %}
+
+<h2>Timeline</h2>
+<table><tbody>{% for e in events %}<tr><td class="muted">{{ e.occurred_at.strftime('%Y-%m-%d %H:%M') }}</td><td>{{ e.type }}</td><td>{{ e.actor_type }} {{ e.actor_id or '' }}</td></tr>{% endfor %}</tbody></table>
+{% endblock %}

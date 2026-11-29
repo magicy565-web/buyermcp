@@ -1,5 +1,7 @@
 # Sourcing MCP Development Guide
 
+> **历史文档 / historical record.** 当前产品范围、唯一开发主线、启动与验收以 [README.md](README.md) 为准。本文件保留旧版开发证据，不作为当前开发指令。
+
 ## 项目结构
 
 ```

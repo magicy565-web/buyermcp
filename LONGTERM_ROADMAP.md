@@ -1,5 +1,7 @@
 # Sourcing MCP - 长期实现路线图
 
+> **历史文档 / historical record.** 当前产品范围、唯一开发主线、启动与验收以 [README.md](README.md) 为准。本文件保留旧版开发证据，不作为当前开发指令。
+
 **项目**: Sourcing MCP Core  
 **当前版本**: v0.2.0 (部分实现)  
 **目标版本**: v1.0.0  
