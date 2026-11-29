@@ -1,5 +1,8 @@
 """
-AI Sourcing Partner - MVP MCP Server
+Legacy compatibility MCP Server. New integrations use sourcing_mvp.buyer_site_mcp.
+
+This mixed tool surface is for a trusted local legacy client only. Do not expose
+it as a multi-tenant service; the dedicated Buyer Site API supplies that boundary.
 
 6 个核心工具：
 1. discover_suppliers - 发现供应商
@@ -10,6 +13,7 @@ AI Sourcing Partner - MVP MCP Server
 6. get_quotes - 查询报价
 """
 import asyncio
+import json
 import logging
 from collections.abc import Sequence
 
@@ -17,6 +21,7 @@ from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent
 
+from .merchant_agents import configured_procurement
 from .tools import discover, prepare, send, track
 from .tools import create_quote_request, get_quotes
 from .mcp_format_helpers import _format_create_quote_output, _format_get_quotes_output
@@ -37,9 +42,13 @@ def create_server() -> Server:
     async def list_tools() -> list[Tool]:
         """列出可用工具"""
         return [
+            Tool(name="discover_merchant_agents", description="Preferred live discovery: explicitly authorize sharing intent with registered merchant Agents; no keyword matching.", inputSchema={"type":"object","properties":{"product_description":{"type":"string"},"requirements":{"type":"object"},"agent_id":{"type":"string"},"max_results":{"type":"integer","minimum":1,"maximum":10},"confirm":{"type":"boolean"}},"required":["product_description","confirm"]}),
+            Tool(name="request_merchant_quote", description="Request quotation from a selected merchant Agent after explicit buyer confirmation.", inputSchema={"type":"object","properties":{"case_id":{"type":"string"},"agent_id":{"type":"string"},"quantity":{"type":"integer","minimum":1},"confirm":{"type":"boolean"}},"required":["case_id","agent_id","quantity","confirm"]}),
+            Tool(name="track_merchant_quote", description="Retrieve merchant Agent quotation and persisted status; no order is placed.", inputSchema={"type":"object","properties":{"inquiry_id":{"type":"string"}},"required":["inquiry_id"]}),
             Tool(
                 name="discover_suppliers",
                 description=(
+                    "Legacy keyword lookup; prefer discover_merchant_agents. "
                     "从买手的采购意图找到 2-5 个合适的供应商。"
                     "返回真实供应商，带匹配理由和风险提示。"
                 ),
@@ -222,9 +231,20 @@ def create_server() -> Server:
     async def call_tool(name: str, arguments: dict) -> Sequence[TextContent]:
         """调用工具"""
         logger.info(f"Tool called: {name}")
-        logger.debug(f"Arguments: {arguments}")
+        # Procurement intent is not logged.
 
         try:
+            if name in {"discover_merchant_agents", "request_merchant_quote", "track_merchant_quote"}:
+                def run_merchant_tool():
+                    procurement = configured_procurement()
+                    handler = {
+                        "discover_merchant_agents": procurement.discover,
+                        "request_merchant_quote": procurement.request_quote,
+                        "track_merchant_quote": procurement.track,
+                    }[name]
+                    return handler(arguments)
+                result = await asyncio.to_thread(run_merchant_tool)
+                return [TextContent(type="text", text=json.dumps(result, ensure_ascii=False))]
             if name == "discover_suppliers":
                 result = await discover.discover_suppliers(arguments)
             elif name == "prepare_inquiry":
@@ -398,7 +418,7 @@ async def main():
     server = create_server()
 
     async with stdio_server() as (read_stream, write_stream):
-        logger.info("MCP Server ready - 4 core tools available")
+        logger.info("MCP Server ready - merchant Agent and legacy tools available")
         await server.run(
             read_stream,
             write_stream,

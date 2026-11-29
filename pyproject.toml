@@ -3,11 +3,11 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sourcing-mcp"
-version = "0.1.0"
-description = "Verified Procurement Infrastructure - MCP Server for AI-driven sourcing"
+name = "buyermcp"
+version = "0.2.0"
+description = "Buyer Site MCP and direct merchant Agent procurement"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = {text = "Proprietary"}
 authors = [
     {name = "Sourcing MCP Team"}
@@ -16,18 +16,17 @@ keywords = ["mcp", "procurement", "sourcing", "rfq", "supplier"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
 ]
 
-dependencies = [
-    "mcp>=0.9.0",
-    "psycopg[binary]>=3.1.0",
-    "pydantic>=2.0.0",
-    "python-dotenv>=1.0.0",
-    "httpx>=0.27.0",
-]
+dynamic = ["dependencies"]
+
+[project.scripts]
+buyer-site-mcp = "sourcing_mvp.buyer_site_mcp.__main__:main"
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["sourcing_mvp/requirements.txt"]}
 
 [project.optional-dependencies]
 dev = [
@@ -40,26 +39,30 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["sourcing_mcp*"]
+include = ["sourcing_mvp*"]
+
+[tool.setuptools.package-data]
+sourcing_mvp = ["static/*", "data/*.json", "*.md", "buyer_site_mcp/*.md", "merchant_adapter/*.md"]
 
 [tool.black]
 line-length = 100
-target-version = ["py310"]
+target-version = ["py311"]
 
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W", "UP"]
 ignore = ["E501"]
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 strict = true
 warn_return_any = true
 warn_unused_configs = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["tests"]
+testpaths = ["sourcing_mvp"]
+python_files = ["test_merchant_agents.py", "test_agentic_regressions.py", "test_merchant_transport.py", "test_merchant_adapter.py", "test_buyer_site_mcp.py", "test_buyer_site_api.py"]
