@@ -9,7 +9,7 @@
 - 本轮核验时间：**2026-11-30（UTC+8）**。
 - 范围：PostgreSQL 统一核心、双方授权、商家资格确认与 RFQ/quote、现有 Site HTTP 合约、真实 stdio MCP 客户端、参考商家适配器、版本化报价及审核发布、安装包和统一文档。
 
-提交 SHA 以包含本文的 Git commit 和 PR 为准。本文记录测试完成时的源码与实际输出，不把历史分支结果或 CI 配置文件当作测试通过证据。
+实际功能提交：[c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b](https://github.com/magicy565-web/buyermcp/commit/c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b)，其 tree 与本地测试源码树一致。审阅入口：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3)。本次后续提交只补充 README 和远端 CI 记录，没有修改经过测试的源码。
 
 ## 1. 实际全量回归
 
@@ -94,7 +94,11 @@ SHA256 6c99701bf646084aac2ebcd4e69a8fe50e13bce28c7c57f771b6c3eca7023dfd
 
 新增 `.github/workflows/agentic-sourcing.yml`，配置 Python 3.11 / 3.12、独立 PostgreSQL 16 service、全量测试、wheel 构建与 checkout 外安装检查。
 
-本地实际通过不等于远端 CI 通过。此前 [PR #1 的 CI run](https://github.com/magicy565-web/buyermcp/actions/runs/46237186676) 因 GitHub 账户账单锁定未启动作业；该历史情况不能作为本轮远端状态。当前提交的远端结果以 PR 检查和后续运行记录为准。
+已经核验本次功能提交的 [PR workflow run 46306786350](https://github.com/magicy565-web/buyermcp/actions/runs/46306786350)。Python 3.11 / 3.12 两个 job 都是 `failure`，`runner_id=0`、`steps=[]`，测试步骤没有启动。GitHub 检查注释原文：
+
+> The job was not started because your account is locked due to a billing issue.
+
+因此远端回归仍被账户账单状态阻塞，不能标记 CI 通过；本地全量结果仍为上文实际的 122 项通过。需要账户管理员解除账单锁定后，在该 PR 重新运行两项 CI gate。此处没有修改账单、支付设置或尝试绕过限制。
 
 `main` 未在本轮合并；没有执行生产迁移或部署。当前开发版交付到既有 V2 分支供审阅。
 

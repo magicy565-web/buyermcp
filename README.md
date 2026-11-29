@@ -2,6 +2,8 @@
 
 **当前完整开发版：`2.0.0.dev0`，唯一开发主线：`feat/private-supply-network-agent-v2`。**
 
+本次实现：[c8fa8bc](https://github.com/magicy565-web/buyermcp/commit/c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b) · 审阅：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3) · 本地验收：**122 tests + 89 subtests passed**。远端 [CI run](https://github.com/magicy565-web/buyermcp/actions/runs/46306786350) 因账户账单锁定未启动测试作业，尚未通过远端验收。
+
 BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：在明确的买家委托和供应方授权范围内，让 Buyer Agent 直接向商家 Agent 核实能力、提出问题、提交 RFQ、读取真实商家返回的报价，再经运营审核向买家发布。
 
 本版已经接通 PostgreSQL、现有 Buyer Site HTTP 合约、14 个 stdio MCP 工具和商家参考适配器。本文是产品、安装、架构、开发与验收的统一入口。**开发验证与真实商业验收分开记录：本版没有部署，也没有把测试报价当成商业报价。**
