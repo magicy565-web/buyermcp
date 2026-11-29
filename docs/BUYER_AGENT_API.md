@@ -1,6 +1,8 @@
 # Buyer Agent adapters
 
-The current product entry point is the [root README](../README.md). This document describes the two adapters over the same PostgreSQL core. The Site HTTP contract and stdio MCP both call `sourcing_mcp.buyer_agent.service.BuyerAgent`; neither has its own Case database or procurement state machine.
+The current product entry point is the [root README](../README.md). The server-to-server Site API, stdio MCP and same-origin browser workspace all use `sourcing_mcp.buyer_agent.service.BuyerAgent` and the same PostgreSQL core. No adapter has its own Case database or procurement state machine.
+
+The browser workspace is served at `/buyer/{site_slug}`. Its cookie/CSRF API lives at `/buyer/{site_slug}/api` and must not receive the Site service token from JavaScript. See [workspace setup and identity rules](BUYER_WORKSPACE.md). Browser API paths mirror the Site paths below, except session bootstrap/restart; browser tracking sends JSON `{}`.
 
 ## Authentication and ownership
 
@@ -27,7 +29,7 @@ Merchant operations also require the connector configuration described in the ro
 
 | Tool | Effect |
 | --- | --- |
-| `prepare_sourcing_draft` | Uses the existing conversation/clarification flow to produce a draft from product context. |
+| `prepare_sourcing_draft` | Uses the existing conversation/clarification flow to produce a draft from product context. Optional `start_new: true` explicitly supersedes an unfinished draft/pending context, while retaining confirmed Cases. |
 | `edit_sourcing_draft` | Edits a draft at an exact revision. |
 | `create_sourcing_case` | Confirms the reviewed draft ID and revision with a UUID idempotency key; creates the canonical project/RFQ once. |
 | `update_sourcing_case` | Applies supplied requirement fields at `expected_version`; prior RFQs remain frozen. |
@@ -49,6 +51,8 @@ Before each confirm tool call, display the preview's merchant identity, requirem
 ## Site API additions
 
 The existing sessions/chat/state/draft/confirm/read routes remain. New routes use the same service token and visitor-session headers. Prefix each path with `/v1/public-sites/{site_slug}`.
+
+`POST /chat` also accepts `start_new` (default false). Changing the product context prevents an unrelated product's fields carrying forward. `GET /state` adds `pending: {fields, product: {name, title}, page_path}` so a clarification can resume after page reload. Chat returns `capabilities.model_status` with per-request model/rule mode; keys and raw provider errors are never returned.
 
 | Method and path | Input |
 | --- | --- |

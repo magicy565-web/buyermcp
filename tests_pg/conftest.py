@@ -41,7 +41,9 @@ def clean(monkeypatch):
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://core.example.test")
     monkeypatch.setenv("INBOUND_EMAIL_DOMAIN", "replies.example.test")
     monkeypatch.setenv("CRON_SECRET", "cron-secret-for-tests-0123")
-    for key in ("BUYERMCP_MODEL_BASE_URL", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "RESEND_API_KEY",
+    for key in ("BUYERMCP_MODEL_BASE_URL", "BUYERMCP_MODEL_API_KEY", "BUYERMCP_MODEL_NAME",
+                "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL",
+                "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN", "RESEND_API_KEY",
                 "BUYERMCP_MERCHANT_QUALIFICATION_ENABLED", "BUYERMCP_MERCHANT_ENABLED", "BUYER_MERCHANT_AGENTS_JSON"):
         monkeypatch.delenv(key, raising=False)
     with db.connect() as conn:

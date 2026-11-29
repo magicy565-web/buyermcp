@@ -48,7 +48,7 @@ where = ["."]
 include = ["sourcing_mcp*"]
 
 [tool.setuptools.package-data]
-sourcing_mcp = ["migrations/*.sql", "web/templates/*.html", "merchant_adapter/README.md"]
+sourcing_mcp = ["migrations/*.sql", "web/templates/*.html", "web/static/*.css", "web/static/*.js", "merchant_adapter/README.md"]
 
 [tool.black]
 line-length = 100

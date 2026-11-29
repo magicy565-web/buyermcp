@@ -70,6 +70,7 @@ class CaseUpdateFields(CaseFields):
 class PrepareDraft(ToolInput):
     message: str = Field(min_length=1, max_length=2000)
     product_context: ProductContext | None = None
+    start_new: bool = False
 
 
 class EditDraft(ToolInput):

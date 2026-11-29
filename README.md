@@ -2,11 +2,15 @@
 
 **当前完整开发版：`2.0.0.dev0`，唯一开发主线：`feat/private-supply-network-agent-v2`。**
 
-本次实现：[c8fa8bc](https://github.com/magicy565-web/buyermcp/commit/c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b) · 审阅：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3) · 本地验收：**122 tests + 89 subtests passed**。远端 [CI run](https://github.com/magicy565-web/buyermcp/actions/runs/46306786350) 因账户账单锁定未启动测试作业，尚未通过远端验收。
+本轮继续在同一 V2 主线上开发：**中文买家工作台 + 服务端 DeepSeek 需求理解**，入口为 `/buyer/{site_slug}`。审阅：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3)。当前测试、构建、浏览器及真实服务验证分别记录在 [开发验收记录](docs/ACCEPTANCE.md)。
+
+本地全量验证：**216 tests + 89 subtests passed**；真实 Chromium 已走通桌面和手机端采购界面，0 JavaScript / 网络 / API 错误。DeepSeek 配置和回退路径已实现；当前执行环境的 API 直连失败，尚未验证真实凭据有效性或模型成功响应。尚无生产部署。
+
+![本地 Chromium 中的买家工作台，示例需求与规则整理模式](docs/assets/buyer-workspace.png)
 
 BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：在明确的买家委托和供应方授权范围内，让 Buyer Agent 直接向商家 Agent 核实能力、提出问题、提交 RFQ、读取真实商家返回的报价，再经运营审核向买家发布。
 
-本版已经接通 PostgreSQL、现有 Buyer Site HTTP 合约、14 个 stdio MCP 工具和商家参考适配器。本文是产品、安装、架构、开发与验收的统一入口。**开发验证与真实商业验收分开记录：本版没有部署，也没有把测试报价当成商业报价。**
+本版已经接通 PostgreSQL、现有 Buyer Site HTTP 合约、14 个 stdio MCP 工具和商家参考适配器，并在原有 FastAPI Web 服务中加入买家工作台。本文是产品、安装、架构、开发与验收的统一入口。**开发验证与真实商业验收分开记录：本版没有生产部署，也没有把测试报价当成商业报价。**
 
 ## 1. 一条完整的采购流程
 
@@ -25,7 +29,11 @@ BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：�
 
 | 能力 | 当前行为 |
 | --- | --- |
+| 买家工作台 | 中文响应式页面、采购对话、草稿修改与确认、项目列表与需求修订、授权商家发现、精确载荷确认、手动跟进和已发布报价 |
+| 浏览器身份 | 同源适配层隐藏 Site token；签名 HttpOnly cookie、CSRF、配置来源核对；生产要求 HTTPS 和稳定签名 secret；不接受浏览器伪造 session header |
+| DeepSeek | 服务端 `DEEPSEEK_API_KEY`；当前默认 `deepseek-flash`；严格 JSON 字段校验、大小/时间限制；按请求显示模型成功或规则回退，不用模型生成商家报价 |
 | 自然语言与草稿 | 规则提取、可选模型 refinement、多轮澄清、严格字段校验、草稿 revision 与幂等确认 |
+| 连续采购 | 显式新需求清空未确认草稿的上下文；更换产品不继承旧数量；刷新后恢复澄清中的产品和已知字段，原 Case 历史保留 |
 | 唯一采购核心 | PostgreSQL project / RFQ / RFQ revision / approval / dispatch / quote / event；Site 与 MCP 共用同一服务 |
 | 私域商家发现 | 只返回 registry 和实际数据库授权共同允许的商家；发现不产生外发、不构成能力证据 |
 | 双方授权 | Site、session、Agent、买家联系人、项目委托、网络主体、商家关系、供应方协议、scope、有效期和精确 API permission |
@@ -46,8 +54,10 @@ BuyerMCP 将买家的采购意图变成可确认、可追踪的商家询价：�
 
 ```mermaid
 flowchart TB
+  Browser["本仓库买家工作台"] --> BrowserAPI["同源 cookie / CSRF 适配层"]
   Site["现有 Buyer Site"] --> API["Site HTTP API"]
   Host["Buyer Agent 宿主"] --> MCP["14 个 stdio MCP 工具"]
+  BrowserAPI --> Core["同一 BuyerAgent 服务与采购核心"]
   API --> Core["同一 BuyerAgent 服务与采购核心"]
   MCP --> Core
   Ops["运营配置、审批、报价发布"] --> Core
@@ -56,7 +66,7 @@ flowchart TB
   RPC --> Merchant["授权商家 Agent 与实际业务 backend"]
 ```
 
-- 唯一仓库是 `magicy565-web/buyermcp`。本轮没有恢复其他仓库，也没有重建 Buyer Site 前端或通用 Agent 宿主。
+- 唯一仓库是 `magicy565-web/buyermcp`。买家工作台直接扩展现有 `sourcing_mcp/web`，不启用其他仓库、独立前端工程、第二套采购库或通用 Agent 宿主。
 - 当前开发线继承 PostgreSQL core 与私域供给网络。PR #1 的 HTTPS transport、协议、商家 adapter 和测试已移植进 `sourcing_mcp`；没有合入另一套 SQLite 买方 Case 库。
 - 参考商家 adapter 使用自己的 SQLite intake 日志，保存商家接收去重和回复 revision；它属于独立商家进程，不是 BuyerMCP 的第二个采购数据库。
 - 历史 `sourcing_mvp/`、旧 `server.py` / `server_v2.py` / services / tools / `mcp-tools*.json` 不作为本开发版入口。保留历史实现供溯源。
@@ -74,7 +84,9 @@ buyermcp/
     buyer_agent/                    Site/MCP 共用 facade、严格模型、stdio server
     merchant_adapter/               商家参考接收器与 backend 接口
     migrations/                     0001–0005
-    web/                            Site API、ops、报价门户
+    web/                            Site API、买家工作台、ops、报价门户
+      buyer.py                      同源会话与 CSRF 适配层
+      static/                       工作台原生 JS / CSS，随 wheel 安装
   tests_pg/                         PostgreSQL、协议、并发、真实 stdio MCP 回归
   docs/                             当前接入和验收说明
   .github/workflows/agentic-sourcing.yml
@@ -110,6 +122,26 @@ python -m uvicorn sourcing_mcp.web.app:create_app --factory --host 127.0.0.1 --p
 从 checkout 运行 `python -m uvicorn api.index:app --host 127.0.0.1 --port 8100` 等价。数据库迁移只通过显式 CLI 执行；启动服务不会擅自升级 schema。`create-site` 显示一次 service token，保存在可信后端。ops 密码使用交互输入。
 
 检查 `GET /health`、开发环境 `GET /docs` 和 `/ops/login`。生产模式关闭交互式文档。既有 Site Worker 使用服务端 `BUYERSITE_SOURCING_URL` / `BUYERSITE_SOURCING_TOKEN` 以及站点 slug；私有 API 需要 Bearer token、`X-Buyersite-Site` 和 `X-Visitor-Session`。
+
+### 买家工作台与 DeepSeek
+
+为上述同一个服务配置站点 token、浏览器签名 secret 和模型凭据，打开 `http://127.0.0.1:8100/buyer/material-notes`：
+
+```bash
+export BUYERMCP_SITE_SLUG=material-notes
+export BUYERMCP_SITE_TOKEN='SITE_TOKEN_FROM_SECRET_MANAGER'
+export BUYERMCP_BROWSER_SECRET='RANDOM_STABLE_SECRET_AT_LEAST_32_CHARACTERS'
+export DEEPSEEK_API_KEY='DEEPSEEK_KEY_FROM_SECRET_MANAGER'
+export DEEPSEEK_BASE_URL=https://api.deepseek.com
+export DEEPSEEK_MODEL=deepseek-flash
+python -m uvicorn sourcing_mcp.web.app:create_app --factory --host 127.0.0.1 --port 8100
+```
+
+这些配置只属于服务端，禁止放入浏览器脚本或公开环境变量。`.env.local` 被 Git 忽略，但应用仍需通过启动环境加载其中的配置；仅创建文件不会自动启用模型。`PUBLIC_BASE_URL` 的协议、主机和端口必须与浏览器实际访问地址一致。生产使用 HTTPS、稳定且至少 32 字符的 `BUYERMCP_BROWSER_SECRET`，以及 `__Host-` / Secure / HttpOnly / SameSite Strict cookie。开发未设稳定 secret 时，应用重启会使浏览器会话签名失效。
+
+工作台显示“已配置”只代表配置齐全；每次请求另外标识模型是否完成解析。超时、服务错误或不合法输出会回退到规则提取，可继续检查和修改草稿。默认模型及接口以 [DeepSeek 官方文档](https://api-docs.deepseek.com/) 为准，模型可以通过环境变量覆盖。模型仅帮助理解产品数量、单位、用途、目的地和样品需求，不能生成授权、商家、价格或执行采购动作。
+
+浏览器会话为匿名采购会话，不代替买家账户登录或正式委托。没有有效委托时，页面显示等待运营确认；有授权后才可发现商家。预览与真正发送分开：先显示精确披露内容，买家勾选确认后才执行。普通刷新只读本地状态；“向商家查询进度”执行一次原商家的跟进。完整运行和恢复说明见 [买家工作台](docs/BUYER_WORKSPACE.md)。
 
 ### 授权与商家登记
 
@@ -214,7 +246,7 @@ python -m build --wheel
 
 ### 真实接入前需要的运营材料
 
-本版本的本地开发闭环可复现。真实上线仍需要运营方提供经过授权的商家 backend、实际凭据、合法有效的关系与买家委托，并在现有 Buyer Site 部署中验收。当前没有执行生产迁移、部署、真实商家联调、真实订单、付款或商业报价验收。既有 Buyer Site UI 的按钮和状态展示也需要在实际部署版本中验收；本仓库已验证其服务端 HTTP 合约及回读链路。
+本版本的本地开发闭环可复现，已在真实 Chromium 验证本仓库工作台的桌面、手机、确认弹窗和完整 fixture 询价链路。真实上线仍需要运营方提供经过授权的商家 backend、实际凭据、合法有效的关系与买家委托，并在目标部署环境中验收。当前没有执行生产迁移、部署、真实商家联调、真实订单、付款或商业报价验收。既有外部 Buyer Site 的部署版本仍需单独验证；本仓库继续兼容其服务端 HTTP 合约。
 
 ## 8. 开发来源和文档
 
@@ -223,6 +255,7 @@ python -m build --wheel
 当前文档：
 
 - [运营与双方授权配置](docs/OPERATOR_SETUP.md)
+- [买家工作台与 DeepSeek 运行说明](docs/BUYER_WORKSPACE.md)
 - [Buyer Site / MCP 接口](docs/BUYER_AGENT_API.md)
 - [商家能力确认](docs/MERCHANT_QUALIFICATION.md)
 - [商家 RPC 协议](docs/MERCHANT_AGENT_PROTOCOL.md)

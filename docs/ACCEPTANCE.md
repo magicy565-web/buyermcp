@@ -1,6 +1,71 @@
 # Agentic Sourcing 开发验收记录
 
-## 本次交付
+## 当前：买家工作台与 DeepSeek 续开发
+
+核验日期：**2026-11-30（UTC+8）**。唯一仓库 `magicy565-web/buyermcp`，既有主线 `feat/private-supply-network-agent-v2`，审阅入口 [PR #3](https://github.com/magicy565-web/buyermcp/pull/3)。本轮起点为 `1256760a15920f9ec56cd281c485da46fe847cb8`；没有另建仓库、采购数据库或独立前端工程。
+
+范围：在原有 Web adapter 增加中文买家工作台、cookie/CSRF 浏览器适配；服务端 DeepSeek 严格提取与可见回退；新需求隔离、澄清刷新恢复；复用既有商家发现、预览/明确确认、追踪和报价发布。
+
+### 当前全量回归
+
+```bash
+.venv/bin/python -m pytest tests_pg -q --junitxml=/tmp/buyermcp-frontend-tests.xml
+```
+
+```text
+216 passed, 1 warning, 89 subtests passed in 35.14s
+```
+
+包含原有统一采购核心、真实 stdio MCP、网络授权、商家协议与恢复回归，以及新增 24 项浏览器适配回归和 70 项模型提取/失败/精度校验。数据库为独立、可销毁的真实 PostgreSQL 16.2；未触及生产数据。模型 HTTP 和商家 backend 均为明确 fixture。唯一 warning 仍为 `RuntimeDirWarning`，不影响结果。
+
+浏览器测试覆盖服务端密钥不进入 HTML/JSON、cookie/CSRF/Origin/Host 隔离、生产 `__Host-` cookie、JSON/32 KiB 限制、会话过期与显式重建、草稿/Case revision、幂等确认、清理新需求上下文、澄清刷新恢复，以及所有商家预览、确认、状态读取、跟踪和审核发布路径。
+
+### 真实浏览器及 HTTP 流程
+
+已使用 **Chromium 158.0.8127.0**，在同一隔离运行环境内启动 uvicorn、临时 PostgreSQL 和独立浏览器，执行实际表单和按钮操作。
+
+- 桌面视口 `1440×1000`，手机视口 `390×844`。
+- 需求对话 → 草稿数量从 200 米改为 240 米 → 保存 revision → 明确确认创建项目。
+- 测试授权登记 → 页面发现商家 → 查看精确能力核实载荷 → 验证未勾选时不能确认 → 勾选并发送。
+- 测试运营审批 → 手机端查看 RFQ 确认弹窗 → 明确确认 → pending → 手动查询原商家。
+- 报价未审核时页面不可见金额；测试运营发布后显示 fixture `USD 34.25`。
+- 新采购仅输入 500 件 → 刷新 → 产品名称和数量恢复 → 补充苏州 → 生成新草稿，原 Case 保留。
+- 商家 RPC 恰好为 `qualify`、`request_quote`、`get_quote` 各一次；无自动重新发送。
+- 最终检查：**0 页面 JavaScript 错误、0 console 错误、0 网络失败、0 API 错误响应、0 横向溢出**。
+
+首轮发现装饰箭头字体缺失及按钮加载后图标丢失，改为 SVG 和保留 DOM 子节点；以上完整浏览器流程已针对最终 UI 重新运行通过。后端 Python 源码未因该显示修复变化。测试服务器、浏览器、临时数据库均已停止。
+
+[实际工作台截图](assets/buyer-workspace.png) 为独立测试环境中的示例需求。没有真实用户资料、商家凭据或商业报价。真实服务器 HTTP 路由也单独执行了同一 fixture 闭环；浏览器测试与 HTTP 测试均不代表实际商家接入验收。
+
+### 构建及来源
+
+最终 `python -m build --wheel` 成功。包包含 **5 个 migrations、10 个 HTML 模板、2 个 JS/CSS 资源、14 个 MCP 工具和 50 个唯一 OpenAPI 操作**。checkout 外安装验证了模块来源、Jinja 渲染、两个静态资源 HTTP 200 和 API schema；三个原命令入口保留。最终打包源码逐字节比对一致，未包含 `.env.local`、测试目录、第二套 MVP 或真实密钥。
+
+最终 wheel：`buyermcp-2.0.0.dev0-py3-none-any.whl`，SHA-256：
+
+```text
+519ae06b333e1cc7720dfde19a7b2af449ad3a1b0ddf379a8cf99a069854d48c
+```
+
+源码摘要按 `sourcing_mcp` 内 `.py/.sql/.html/.css/.js` 路径排序，逐文件 `path + NUL + SHA256 + newline`，最后附 `pyproject.toml`、`requirements.txt`。共 **71 个文件**，manifest SHA-256：
+
+```text
+743d929e43cbe14ea7cb85931b8967006c17049f112edfae81eb97a6a315dc15
+```
+
+该摘要不包含 README、验收文档和文档截图，避免自引用。另通过 `node --check`、`compileall`、`git diff --check`、本地文档链接检查及待发布源码/wheel 的实际密钥内容扫描。
+
+### DeepSeek 与部署边界
+
+服务端支持 `DEEPSEEK_API_KEY`、默认 `https://api.deepseek.com` / `deepseek-flash`；本地私有配置已写入 Git 忽略路径。真实合成需求 smoke request 返回规则回退，底层网络为 `httpx.ConnectError`，没有取得 DeepSeek HTTP 成功响应。因此**不能认定凭据有效、额度可用或真实模型调用成功**；也没有把该连接失败描述为 key 无效。模型错误体与密钥未进入输出、前端或 Git。
+
+当前交付没有生产迁移、生产部署、真实商家调用、实际商业报价、下单、签约或付款。`main` 保持原状态。前端和本地全量测试完成不能替代远端 CI；上轮 CI 的已核验账单阻塞记录保留在下方历史章节，当前提交的远端状态需按精确 SHA 单独核验。
+
+---
+
+## 历史：统一 V2 采购核心交付
+
+### 本次交付
 
 - 版本：`buyermcp 2.0.0.dev0`。
 - 唯一仓库：`magicy565-web/buyermcp`。
@@ -11,7 +76,7 @@
 
 实际功能提交：[c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b](https://github.com/magicy565-web/buyermcp/commit/c8fa8bce9f117e5cb4e921cfe2bb159ba0c3664b)，其 tree 与本地测试源码树一致。审阅入口：[PR #3](https://github.com/magicy565-web/buyermcp/pull/3)。本次后续提交只补充 README 和远端 CI 记录，没有修改经过测试的源码。
 
-## 1. 实际全量回归
+### 1. 实际全量回归
 
 仓库根目录执行：
 
@@ -50,7 +115,7 @@
 
 该摘要不包含 README 或验收记录本身，避免文档自引用。文档更新不代表重跑功能测试；任何功能变更需要重新执行相应验证。
 
-## 2. 覆盖的业务与失败路径
+### 2. 覆盖的业务与失败路径
 
 | 测试组 | 验证内容 |
 | --- | --- |
@@ -69,7 +134,7 @@
 
 MCP 完整链路测试只替换外部网络 transport：买方数据库、身份校验、事务、商家 HTTP adapter、商家持久化、报价发布和 MCP 协议均真实执行。商家业务 backend 明确为 fixture；其金额没有商业意义。HTTPS transport 使用独立协议与边界测试，没有连接真实商家。
 
-## 3. 构建与安装核验
+### 3. 构建与安装核验
 
 已执行 editable install 与 wheel 构建：
 
@@ -90,7 +155,7 @@ SHA256 6c99701bf646084aac2ebcd4e69a8fe50e13bce28c7c57f771b6c3eca7023dfd
 
 另已通过 `compileall`、`git diff --check` 和当前文档本地链接检查。
 
-## 4. CI 与发布状态
+### 4. CI 与发布状态
 
 新增 `.github/workflows/agentic-sourcing.yml`，配置 Python 3.11 / 3.12、独立 PostgreSQL 16 service、全量测试、wheel 构建与 checkout 外安装检查。
 
@@ -102,7 +167,7 @@ SHA256 6c99701bf646084aac2ebcd4e69a8fe50e13bce28c7c57f771b6c3eca7023dfd
 
 `main` 未在本轮合并；没有执行生产迁移或部署。当前开发版交付到既有 V2 分支供审阅。
 
-## 5. 真实业务验收边界
+### 5. 真实业务验收边界
 
 以下事项没有以本次本地测试冒充完成：
 

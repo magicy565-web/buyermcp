@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#172c3e">
+  <title>采购工作台 · {{ site_title }}</title>
+  <link rel="stylesheet" href="/buyer-assets/buyer.css">
+  <script src="/buyer-assets/buyer.js" defer></script>
+</head>
+<body data-site-slug="{{ site_slug }}" data-site-title="{{ site_title }}">
+  <a class="skip-link" href="#workspace-main">跳至工作区</a>
+  <div class="workspace-shell">
+    <aside class="sidebar" aria-label="采购项目导航">
+      <a class="brand" href="/buyer/{{ site_slug }}" aria-label="Buyer MCP 采购工作台">
+        <span class="brand-mark" aria-hidden="true">b<svg class="brand-arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 15 15 5M5 5h10v10"/></svg></span>
+        <span class="brand-word">BuYer<span class="brand-sub">SOURCING WORKSPACE</span></span>
+      </a>
+      <div class="workspace-label"><span class="workspace-dot" aria-hidden="true"></span><span>{{ site_title }}</span></div>
+      <button class="button button-primary new-request" id="new-request" type="button"><span aria-hidden="true">＋</span> 新建采购需求</button>
+      <div class="sidebar-section-title"><span>我的采购项目</span><span id="case-count" class="count">0</span></div>
+      <nav class="case-nav" id="case-nav" aria-label="我的采购项目"><p class="sidebar-empty">正在恢复你的工作区…</p></nav>
+      <div class="sidebar-note">
+        <span class="small-overline">每一步，都有记录</span>
+        <p>从需求草稿到商家报价，在同一个采购项目里持续跟进。</p>
+        <div class="sidebar-note-bottom"><span class="small-dot" aria-hidden="true"></span> 发送前由你确认</div>
+      </div>
+      <div class="sidebar-footer"><span class="avatar" aria-hidden="true">B</span><div><strong>买家工作区</strong><span id="session-caption">当前浏览器会话</span></div></div>
+    </aside>
+
+    <main class="workspace-main" id="workspace-main">
+      <header class="topbar">
+        <div class="breadcrumb"><span>工作区</span><span aria-hidden="true">/</span><strong id="breadcrumb-current">采购需求</strong></div>
+        <div class="topbar-actions"><span class="model-chip" id="model-chip"><span class="small-dot" aria-hidden="true"></span><span>正在连接</span></span><button class="button button-quiet refresh-button" id="refresh-state" type="button" aria-label="刷新采购状态"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M16.6 8A6.8 6.8 0 1 0 17 11M16.7 3.8V8h-4.2"/></svg><span>刷新状态</span></button></div>
+      </header>
+
+      <div class="notice" id="notice" role="status" aria-live="polite" hidden></div>
+      <section class="session-ended" id="session-ended" hidden aria-labelledby="session-ended-title">
+        <span class="eyebrow">会话需要更新</span><h1 id="session-ended-title">重新开始一个工作区</h1><p>当前会话已过期或无法验证。新会话将创建独立工作区；之前的采购记录仍保存在原会话中，不会自动转入。</p><button class="button button-primary" id="restart-session" type="button">开始新会话</button>
+      </section>
+      <div class="boot-loading" id="boot-loading" role="status"><span class="spinner" aria-hidden="true"></span>正在连接采购工作区…</div>
+
+      <section class="request-view" id="request-view" hidden aria-labelledby="request-title">
+        <div class="intro-row"><div><div class="eyebrow"><span class="small-line" aria-hidden="true"></span> BUYER AGENT</div><h1 id="request-title">从一个需求，<br class="mobile-break">开始寻找合适的供给。</h1><p class="intro-copy">描述你想采购的产品。我们帮你整理需求、确认商家能力，并跟进真实报价。</p></div><div class="intro-emblem" aria-hidden="true"><span class="emblem-ring"></span><svg class="emblem-arrow" viewBox="0 0 95 95" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M25 70 70 25M31 25h39v39"/></svg><span class="emblem-dot"></span></div></div>
+        <ol class="journey"><li class="active"><span>01</span>描述需求</li><li><span>02</span>确认采购草稿</li><li><span>03</span>核实商家与跟进报价</li></ol>
+        <div class="request-grid">
+          <section class="panel conversation-panel" aria-labelledby="conversation-title">
+            <div class="panel-heading"><div><span class="panel-kicker">和采购助手一起梳理</span><h2 id="conversation-title">这次，你需要采购什么？</h2></div><span class="assistant-mark" aria-hidden="true">✳</span></div>
+            <div class="chat-history" id="chat-history" aria-live="polite" aria-relevant="additions text"></div>
+            <form id="chat-form" class="composer">
+              <label for="product-input">产品或规格名称 <span class="required">*</span></label>
+              <input id="product-input" name="product" type="text" maxlength="300" placeholder="例如：再生涤纶面料、定制纸盒、工业配件" required autocomplete="off">
+              <label for="message-input">采购需求 <span class="required">*</span></label>
+              <div class="message-input-wrap"><textarea id="message-input" name="message" rows="4" maxlength="2000" required placeholder="告诉我数量、单位和交付地点，也可以补充用途或样品需求。"></textarea><span class="character-count" id="character-count">0 / 2000</span></div>
+              <div class="composer-bottom"><span class="composer-help">先生成草稿，确认后再创建项目</span><button class="button button-primary" id="send-message" type="submit">整理需求 <svg class="send-arrow" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 15 15 5M5 5h10v10"/></svg></button></div>
+            </form>
+            <div class="model-note" id="model-note">需求会先整理为可编辑草稿，价格和交期以商家实际报价为准。</div>
+          </section>
+          <aside class="draft-column">
+            <section class="panel draft-panel" aria-labelledby="draft-title"><div class="panel-heading"><div><span class="panel-kicker">REQUIREMENT BRIEF</span><h2 id="draft-title">采购需求草稿</h2></div><span class="draft-number" aria-hidden="true">01</span></div><div id="draft-content"></div></section>
+            <div class="trust-note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="m12 3 8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></svg><p>商家能力核实和询价都需要你预览并确认发送内容。未经审核的报价不会显示为可用报价。</p></div>
+          </aside>
+        </div>
+      </section>
+
+      <section class="case-view" id="case-view" hidden aria-labelledby="case-title"><div id="case-content"></div></section>
+      <footer class="workspace-footer"><span>BuYer MCP</span><span>需求有依据 · 发送有确认 · 报价可追踪</span></footer>
+    </main>
+  </div>
+
+  <dialog class="review-dialog" id="review-dialog" aria-labelledby="review-title">
+    <div class="dialog-header"><div><span class="eyebrow">发送前，最后确认一次</span><h2 id="review-title">确认发送内容</h2></div><button class="icon-button" id="review-close" type="button" aria-label="关闭确认窗口">×</button></div>
+    <div class="dialog-body"><p class="dialog-intro" id="review-intro"></p><div id="review-meta"></div><h3>将发送给商家的完整内容</h3><pre class="payload-preview" id="review-payload"></pre><details class="confirmation-detail"><summary>查看确认凭据</summary><code id="review-hash"></code></details><p class="review-warning" id="review-warning">确认后将向该商家发送一次请求。商家返回的信息会保留来源和版本。</p><label class="consent"><input id="review-consent" type="checkbox"><span>我已阅读以上内容，确认向这个商家发送。</span></label></div>
+    <div class="dialog-footer"><button class="button button-secondary" id="review-cancel" type="button">返回检查</button><button class="button button-primary" id="review-confirm" type="button" disabled>确认发送</button></div>
+  </dialog>
+  <noscript><div class="noscript">请启用 JavaScript，以使用采购工作区的草稿、确认和报价功能。</div></noscript>
+</body>
+</html>

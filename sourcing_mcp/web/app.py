@@ -14,6 +14,7 @@ from typing import Optional
 
 from fastapi import APIRouter, FastAPI, Header, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -49,6 +50,7 @@ class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
     page_url: str = Field(max_length=2000)
     product_context: Optional[ProductContext] = None
+    start_new: bool = False
 
 
 class FieldsIn(CaseFields):
@@ -94,7 +96,7 @@ def agent_router() -> APIRouter:
         with db.connect() as conn, conn.cursor() as cur:
             session = cases.get_session(cur, _site(cur, site_slug, authorization, x_buyersite_site), x_visitor_session)
             context = body.product_context.model_dump() if body.product_context else None
-            return cases.handle_chat(cur, session, body.message.strip(), context)
+            return cases.handle_chat(cur, session, body.message.strip(), context, start_new=body.start_new)
 
     @router.get("/state")
     def state(site_slug: str, authorization: str = Header(""), x_buyersite_site: Optional[str] = Header(None),
@@ -279,10 +281,14 @@ def hooks_router() -> APIRouter:
 
 def create_app(transport=None, post=None) -> FastAPI:
     from .ops import ops_router
+    from .buyer import buyer_router, MAX_BODY_BYTES
 
     app = FastAPI(title="BuyerMCP Agentic Sourcing", version="2.0.0.dev0", docs_url=None if settings.production() else "/docs")
     app.state.transport = transport if transport is not None else outreach.default_transport()
     app.state.post = post
+    # Local development can run without a persistent cookie signing secret.
+    # Production is fail-closed in the browser adapter until one is configured.
+    app.state.buyer_browser_secret = security.new_token(48).encode()
 
     @app.exception_handler(AgentError)
     async def agent_error(_: Request, error: AgentError):
@@ -290,15 +296,33 @@ def create_app(transport=None, post=None) -> FastAPI:
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
+        browser_request = request.url.path.startswith("/buyer/")
+        if browser_request and "/api/" in request.url.path and request.method in ("POST", "PATCH", "PUT"):
+            if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+                return JSONResponse({"error": {"code": "JSON_REQUIRED", "message": "Send a JSON request from the buyer workspace."}},
+                                    status_code=415, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+            body = bytearray()
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > MAX_BODY_BYTES:
+                    return JSONResponse({"error": {"code": "REQUEST_TOO_LARGE", "message": "The request exceeds the workspace size limit."}},
+                                        status_code=413, headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
+            request._body = bytes(body)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("Referrer-Policy", "same-origin")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Cache-Control", "no-store")
+        if browser_request:
+            response.headers.setdefault("Content-Security-Policy",
+                "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+                "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
         return response
 
     app.include_router(agent_router())
     app.include_router(portal_router())
     app.include_router(hooks_router())
     app.include_router(ops_router())
+    app.include_router(buyer_router(TEMPLATES))
+    app.mount("/buyer-assets", StaticFiles(directory=str(Path(__file__).parent / "static"), check_dir=False), name="buyer-assets")
     return app
