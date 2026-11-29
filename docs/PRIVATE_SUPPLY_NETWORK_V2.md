@@ -1,5 +1,7 @@
 # BuyerMCP V2 — Private Supply Network & Delegated Agent
 
+> **Current V2 domain reference.** The [root README](../README.md) defines the single development baseline and remaining integration/release gates. The domain helpers and migration here are not yet connected to all matching, RFQ approval, dispatch and retry paths. The direct merchant RPC remains on PR #1 until ported into the single PostgreSQL core.
+
 ## Product decision
 
 BuyerMCP is a private, evidence-led sourcing network for owned factories, authorized and strategic partner factories, OEM/ODM partners and brand owners, serving overseas buyers, importers, distributors and brand customers.

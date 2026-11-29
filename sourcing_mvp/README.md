@@ -1,5 +1,7 @@
 # Sourcing MVP - AI Sourcing Partner
 
+> **HISTORICAL / 旧版原型。** 当前唯一开发入口见 [根 README](../README.md)。本目录包含旧 SQLite 实现和早期 Site API，以下启动、工具与计划只供历史复现，不用于 V2 正式开发或部署。不要初始化第二套采购数据库。
+
 极简采购助手 MVP 实现。
 
 ## 快速启动

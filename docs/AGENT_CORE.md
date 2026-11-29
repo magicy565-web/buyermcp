@@ -1,5 +1,7 @@
 # Buyer agent core (Postgres)
 
+> **Current compatibility flow.** Read the [canonical README](../README.md) for the V2 baseline, integration gaps and release gates. This document describes the already implemented PostgreSQL email/portal path; it is not proof that the private-network mandate is enforced on every dispatch. Keep external sending disabled until that integration is verified. Use a disposable test database only.
+
 The product path. `sourcing_mvp/` (SQLite) is kept only as the earlier prototype; `sourcing_mcp/core` + `sourcing_mcp/web` replace it with the same plugin-facing HTTP contract.
 
 ## Flow
