@@ -110,3 +110,23 @@ sourcing_mvp/
 3. 替换测试供应商为真实已验证供应商
 4. 添加买手身份验证和授权
 5. 进行端到端业务测试
+
+## Public-site agent API (`agent_api.py`)
+
+Server-to-server API behind Buyersite's embedded sourcing agent.
+
+```bash
+export BUYERSITE_SOURCING_TOKEN=<16+ chars>   # Bearer token the site Worker sends
+export BUYERMCP_ADMIN_TOKEN=<32+ chars>       # reads quote links for manual forwarding
+export QUOTE_PORTAL_BASE_URL=https://quotes.example.com
+uvicorn sourcing_mvp.agent_api:app --port 8100
+python -m pytest sourcing_mvp/test_agent_api.py -q   # run this file on its own
+```
+
+Optional model refinement: `BUYERMCP_MODEL_BASE_URL`, `BUYERMCP_MODEL_API_KEY`, `BUYERMCP_MODEL_NAME`
+(OpenAI-compatible). Without them, rule-based extraction still drafts requests.
+`ALLOW_SYNTHETIC_SUPPLIERS=1` lets test suppliers receive quote requests; never set it in production.
+
+Flow: `POST /sessions`, `POST /chat` (returns a draft or one blocking question), `PATCH /drafts/{id}`,
+`POST /drafts/{id}/confirm` (needs `Idempotency-Key`; the only place a case is created),
+`GET /cases/{id}`, `GET /state` (refresh recovery). Quote links never leave the admin route.
