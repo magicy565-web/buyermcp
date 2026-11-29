@@ -20,7 +20,7 @@ CREATE UNIQUE INDEX party_registration_country ON party (country, registration_i
 CREATE TABLE party_role (
   party_id uuid NOT NULL REFERENCES party(id) ON DELETE CASCADE,
   role text NOT NULL CHECK (role IN (
-    'platform_operator','owned_factory','authorized_factory','strategic_partner',
+    'platform_operator','supplier','owned_factory','authorized_factory','strategic_partner',
     'oem_odm_partner','brand_owner','buyer','importer','distributor','service_provider'
   )),
   status text NOT NULL DEFAULT 'active' CHECK (status IN ('active','paused','revoked')),
@@ -55,12 +55,9 @@ WITH inserted AS (
 UPDATE buyer_org b SET party_id = i.id
 FROM inserted i WHERE (i.metadata->>'buyer_org_id')::uuid = b.id;
 
+-- Do not infer ownership, authorization, or OEM capability from legacy supplier_type.
 INSERT INTO party_role (party_id, role, attributes)
-SELECT party_id,
-       CASE WHEN supplier_type = 'factory' THEN 'authorized_factory'
-            WHEN supplier_type = 'trader' THEN 'strategic_partner'
-            ELSE 'oem_odm_partner' END,
-       jsonb_build_object('source', 'legacy_supplier_registry')
+SELECT party_id, 'supplier', jsonb_build_object('source', 'legacy_supplier_registry')
 FROM supplier WHERE party_id IS NOT NULL
 ON CONFLICT (party_id, role) DO NOTHING;
 
