@@ -34,7 +34,7 @@ class BuyerAgent:
 
     def prepare_draft(self, data):
         return self._local(lambda cur, session: cases.handle_chat(
-            cur, session, data["message"].strip(), data.get("product_context"), start_new=data.get("start_new", False)))
+            cur, session, data["message"].strip(), data.get("product_context")))
 
     def edit_draft(self, data):
         return self._local(lambda cur, session: {"draft": cases.edit_draft(

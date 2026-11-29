@@ -139,50 +139,28 @@ def _answer_from_evidence(text: str, context: Optional[dict]) -> str:
     return "From the published record: " + " ".join(lines) + " Price, minimum order and lead time are not confirmed until a supplier quotes."
 
 
-def handle_chat(cur, session: dict, message: str, context: Optional[dict], *, start_new: bool = False) -> dict:
+def handle_chat(cur, session: dict, message: str, context: Optional[dict]) -> dict:
     session_id = session["id"]
     add_message(cur, session_id, "user", "text", message)
     current = _open_draft(cur, session_id)
+    known = {**session["pending"], **(current["fields"] if current else {})}
     product_name = (context.get("product_name") or context.get("title", "")) if context else ""
-    pending_context = session["pending"].get("_context", {})
-    prior_name = current["product"].get("name") if current else pending_context.get("name")
-    prior_path = current["page_path"] if current else pending_context.get("page_path")
-    product_changed = bool(context and prior_name and (
-        prior_path != context.get("page_path") or prior_name != product_name))
-    if start_new or product_changed:
-        # A new procurement intent must not inherit an unrelated draft's quantity
-        # or destination. Confirmed Cases stay in the same visitor history.
-        cur.execute("UPDATE case_draft SET status='superseded', updated_at=now() WHERE session_id=%s AND status='open'", (session_id,))
-        cur.execute("UPDATE visitor_session SET pending='{}' WHERE id=%s", (session_id,))
-        current, pending = None, {}
-    else:
-        pending = extract.sanitize(session["pending"])
-    known = {**pending, **(current["fields"] if current else {})}
-    extracted, model_status = extract.extract_with_status(message, product_name, known)
-    intends = bool(extracted) or bool(extract.BUY_INTENT.search(message)) or current is not None or bool(pending)
-    capabilities = {"model": model_status["configured"], "model_status": model_status, "drafts": True, "cases": True}
-    chinese = session.get("locale", "").lower().startswith("zh")
+    extracted = extract.extract(message, product_name, known)
+    intends = bool(extracted) or bool(extract.BUY_INTENT.search(message)) or current is not None or bool(session["pending"])
+    capabilities = {"model": extract.model_configured(), "drafts": True, "cases": True}
 
     if not intends or context is None:
         answer = _answer_from_evidence(message, context) if context else (
             "Open a product article first so I can attach its specification, then tell me what you need.")
-        if chinese and not context:
-            answer = "请先填写产品名称或规格，再告诉我采购数量、单位和收货地。"
-        elif chinese and context and not context.get("evidence"):
-            answer = "请告诉我采购数量、单位和收货地，我会整理成可编辑的需求草稿。价格和交期需要商家报价确认。"
         add_message(cur, session_id, "assistant", "text", answer)
         return {"answer": answer, "capabilities": capabilities}
 
     merged = {**known, **extracted}
     missing = [key for key in ("quantity", "destination") if not merged.get(key)]
     if missing:
-        pending = {**merged, "_context": {"name": product_name, "title": context.get("title", ""),
-                                          "page_path": context["page_path"]}}
-        cur.execute("UPDATE visitor_session SET pending = %s WHERE id = %s", (Jsonb(pending), session_id))
+        cur.execute("UPDATE visitor_session SET pending = %s WHERE id = %s", (Jsonb(merged), session_id))
         question = ("How much do you need, and in what unit? For example, 200 m." if missing[0] == "quantity"
                     else "Where should it be delivered? A city or country is enough.")
-        if chinese:
-            question = "需要多少数量、什么单位？例如：200 米。" if missing[0] == "quantity" else "希望送到哪里？填写城市或国家即可。"
         add_message(cur, session_id, "assistant", "clarify", question)
         return {"answer": question, "clarify": {"field": missing[0]}, "capabilities": capabilities}
 
@@ -191,16 +169,13 @@ def handle_chat(cur, session: dict, message: str, context: Optional[dict], *, st
         open_questions.insert(0, {"id": "samples", "label": "Sample availability and charges"})
     product = {key: context.get(key) for key in ("product_id", "supplier_id", "knowledge_revision")}
     product.update({"name": product_name, "title": context.get("title", "")})
-    if current and current["fields"] == merged and current["page_path"] == context["page_path"] and current["product"] == product:
+    if current and current["fields"] == merged and current["page_path"] == context["page_path"]:
         draft = current
     else:
         draft = _create_draft(cur, session_id, context["page_path"], product, merged, open_questions)
     cur.execute("UPDATE visitor_session SET pending = '{}' WHERE id = %s", (session_id,))
     note = " Sample availability still needs confirmation." if merged.get("sample_request") else " Price and lead time stay unconfirmed until a supplier quotes."
     answer = "I've drafted the request." + note + " Review it, then create the case or edit the details."
-    if chinese:
-        note = "样品是否可提供及费用仍待商家确认。" if merged.get("sample_request") else "价格和交期仍待商家报价确认。"
-        answer = "需求草稿已整理好。" + note + "请核对或修改内容，再确认创建采购项目。"
     add_message(cur, session_id, "assistant", "draft", answer, draft_id=draft["id"])
     return {"answer": answer, "draft": draft_view(draft), "capabilities": capabilities}
 
@@ -285,8 +260,7 @@ def confirm_draft(cur, session: dict, draft_id: str, revision: int, key: str) ->
     record(cur, "project", project["id"], "project.created", "agent", actor, {"source_page": draft["page_path"]}, project["id"])
     record(cur, "project", project["id"], "rfq.submitted_for_approval", "agent", actor,
            {"rfq_id": str(rfq_id), "matched": len(matches)}, project["id"])
-    created_text = "采购项目已创建。" if session.get("locale", "").lower().startswith("zh") else "Case created."
-    add_message(cur, session["id"], "assistant", "case", created_text, draft_id=draft["id"], project_id=project["id"])
+    add_message(cur, session["id"], "assistant", "case", "Case created.", draft_id=draft["id"], project_id=project["id"])
     return case_view(cur, project["id"]), draft_view(confirmed), True
 
 
@@ -460,9 +434,6 @@ def session_state(cur, session: dict) -> dict:
     drafts = cur.fetchall()
     return {
         "session_expires_at": iso(session["expires_at"]),
-        "pending": {"fields": extract.sanitize(session["pending"]),
-                    "product": {key: session["pending"].get("_context", {}).get(key, "") for key in ("name", "title")},
-                    "page_path": session["pending"].get("_context", {}).get("page_path", "")},
         "messages": [{"id": m["seq"], "role": m["role"], "kind": m["kind"], "text": m["text"],
                       "draft_id": str(m["draft_id"]) if m["draft_id"] else None,
                       "case_id": str(m["project_id"]) if m["project_id"] else None} for m in messages],
